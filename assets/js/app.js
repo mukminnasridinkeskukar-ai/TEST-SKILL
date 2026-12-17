@@ -564,7 +564,7 @@ async function vPesertaDashboard() {
     renderView('Dashboard Peserta',
       '<div class="page-head"><div><h2>Selamat Datang, ' + esc(p.full_name || S.user.full_name) + '</h2>' +
         '<div class="sub">NIP: ' + esc(p.employee_no || '-') + ' | NIK: ' + esc(p.nik || '-') + ' | ' +
-        esc(p.profession || 'Profesi belum diisi') + ' | ' + esc(p.work_unit || 'Unit kerja belum diisi') + '</div></div>' +
+        esc(p.profession || 'Profesi belum diisi') + ' | ' + esc(p.work_unit || 'Unit tujuan belum diisi') + '</div></div>' +
         '<div class="page-actions"><a class="btn btn-outline" href="#/biodata">' + icon('edit') + ' Perbarui Biodata</a></div></div>' +
 
       '<div style="display:flex;align-items:center;gap:16px;margin-bottom:18px" class="card">' +
@@ -643,7 +643,7 @@ async function vBiodata() {
             '<option value="P"' + (p.gender === 'P' ? ' selected' : '') + '>Perempuan</option></select></div>' +
           '<div class="field"><label>Profesi <span class="req">*</span></label><input type="text" id="bf-prof" maxlength="100" placeholder="Contoh: Perawat, Bidan, Sanitarian" value="' + esc(p.profession || '') + '"></div>' +
           '<div class="field"><label>Jabatan <span class="req">*</span></label><input type="text" id="bf-pos" maxlength="100" value="' + esc(p.position || '') + '"></div>' +
-          '<div class="field full"><label>Unit Kerja <span class="req">*</span></label><input type="text" id="bf-unit" maxlength="150" value="' + esc(p.work_unit || '') + '"></div>' +
+          '<div class="field full"><label>Unit Tujuan <span class="req">*</span></label><input type="text" id="bf-unit" maxlength="150" value="' + esc(p.work_unit || '') + '"></div>' +
           '<div class="field"><label>Nomor HP <span class="req">*</span></label><input type="tel" id="bf-phone" maxlength="17" placeholder="08xxxxxxxxxx" value="' + esc(p.phone || '') + '"></div>' +
           '<div class="field"><label>Email <span class="req">*</span></label><input type="email" id="bf-email" maxlength="150" value="' + esc(p.email || '') + '"></div>' +
         '</div>' +
@@ -849,7 +849,7 @@ async function vPesertaUji() {
         '</div>' +
         '<div class="card">' +
           (d.data.length
-            ? '<div class="table-wrap"><table class="data"><thead><tr><th>Peserta</th><th>NIK</th><th>Unit Kerja</th><th>Profesi</th><th class="num">Skill Selesai</th><th class="num">Berjalan</th><th></th></tr></thead><tbody>' + rows + '</tbody></table></div>'
+            ? '<div class="table-wrap"><table class="data"><thead><tr><th>Peserta</th><th>NIK</th><th>Unit Tujuan</th><th>Profesi</th><th class="num">Skill Selesai</th><th class="num">Berjalan</th><th></th></tr></thead><tbody>' + rows + '</tbody></table></div>'
             : emptyBlock('Belum ada peserta ditugaskan', 'Superadmin akan menugaskan peserta kepada Anda melalui Manajemen Ujian.')) +
           '<div class="table-foot"><div></div><div id="pager"></div></div>' +
         '</div>');
@@ -900,7 +900,7 @@ async function vPesertaDetail(id) {
             '<dt>Jenis Kelamin</dt><dd>' + (p.gender === 'L' ? 'Laki-laki' : p.gender === 'P' ? 'Perempuan' : '-') + '</dd>' +
             '<dt>Profesi</dt><dd>' + esc(p.profession || '-') + '</dd>' +
             '<dt>Jabatan</dt><dd>' + esc(p.position || '-') + '</dd>' +
-            '<dt>Unit Kerja</dt><dd>' + esc(p.work_unit || '-') + '</dd>' +
+            '<dt>Unit Tujuan</dt><dd>' + esc(p.work_unit || '-') + '</dd>' +
             '<dt>Nomor HP</dt><dd>' + esc(p.phone || '-') + '</dd>' +
           '</dl></div>' +
         '</div>' +
@@ -1436,7 +1436,7 @@ async function vAdminDashboard() {
 
       '<div class="dash-grid">' +
         '<div>' +
-          '<div class="card"><div class="card-title">' + icon('chart') + ' Rata-rata Skor per Unit Kerja</div>' +
+          '<div class="card"><div class="card-title">' + icon('chart') + ' Rata-rata Skor per Unit Tujuan</div>' +
             '<div class="chart-box"><canvas id="ch-unit"></canvas></div></div>' +
           '<div class="card"><div class="card-title">' + icon('chart') + ' Tren Ujian 6 Bulan Terakhir</div>' +
             '<div class="chart-box"><canvas id="ch-month"></canvas></div></div>' +
@@ -2197,7 +2197,7 @@ async function vManajemenHasil() {
             '<div class="field"><label>Status</label><select id="f-status">' +
               '<option value="">Semua</option>' +
               ['kompeten', 'belum_kompeten', 'perlu_uji_ulang'].map(x => '<option value="' + x + '"' + (F.status === x ? ' selected' : '') + '>' + STATUS_META[x].label + '</option>').join('') + '</select></div>' +
-            '<div class="field"><label>Unit Kerja</label><input type="text" id="f-unit" value="' + esc(F.unit) + '" placeholder="Kata kunci unit"></div>' +
+            '<div class="field"><label>Unit Tujuan</label><input type="text" id="f-unit" value="' + esc(F.unit) + '" placeholder="Kata kunci unit"></div>' +
           '</div>' +
           '<div class="card">' +
             (d.data.length
@@ -2246,7 +2246,7 @@ async function printResults(F) {
   try {
     const d = await api('GET', '/results?' + resultsFilterQs(F) + '&per_page=50');
     const columns = [
-      { key: 'peserta', label: 'Peserta' }, { key: 'nik', label: 'NIK' }, { key: 'unit', label: 'Unit Kerja' },
+      { key: 'peserta', label: 'Peserta' }, { key: 'nik', label: 'NIK' }, { key: 'unit', label: 'Unit Tujuan' },
       { key: 'skill', label: 'Skill' }, { key: 'penguji', label: 'Penguji' }, { key: 'skor', label: 'Total' },
       { key: 'standar', label: 'Standar' }, { key: 'status', label: 'Status' }, { key: 'tanggal', label: 'Tanggal' }
     ];
@@ -2262,7 +2262,7 @@ async function printResults(F) {
 
 /* ------------------------------ Laporan 8 jenis ----------------------------- */
 const REPORT_CARDS = [
-  { type: 'k1', title: 'Rekapitulasi Peserta per Unit Kerja', desc: 'Distribusi peserta, kelulusan, dan rata-rata skor per unit kerja.' },
+  { type: 'k1', title: 'Rekapitulasi Peserta per Unit Tujuan', desc: 'Distribusi peserta, kelulusan, dan rata-rata skor per unit tujuan.' },
   { type: 'k2', title: 'Rekapitulasi Hasil per Profesi', desc: 'Distribusi hasil ujian per profesi SDM kesehatan.' },
   { type: 'k3', title: 'Rekapitulasi Kompetensi per Skill', desc: 'Tingkat kompetensi per skill beserta standar kelulusannya.' },
   { type: 'k4', title: 'Rekapitulasi per Penguji', desc: 'Aktivitas penilaian tiap penguji beserta rata-rata skor.' },
