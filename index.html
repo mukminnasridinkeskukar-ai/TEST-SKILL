@@ -1,0 +1,97 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="description" content="TEST-SKILL - Platform Pengelolaan dan Pelaksanaan Uji Keterampilan SDM Kesehatan Dinas Kesehatan Kabupaten Kutai Kartanegara">
+  <meta name="theme-color" content="#0B2447">
+  <meta property="og:type" content="website">
+  <meta property="og:title" content="TEST-SKILL - Dinas Kesehatan Kabupaten Kutai Kartanegara">
+  <meta property="og:description" content="Platform Pengelolaan dan Pelaksanaan Uji Keterampilan SDM Kesehatan: kelola uji kompetensi, penilaian berbasis indikator, dan laporan secara digital.">
+  <meta property="og:image" content="assets/images/logo.png">
+  <title>TEST-SKILL - Dinas Kesehatan Kabupaten Kutai Kartanegara</title>
+  <link rel="stylesheet" href="assets/css/style.css">
+  <link rel="icon" href="assets/images/favicon.ico">
+  <link rel="apple-touch-icon" href="assets/images/logo.png">
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.3/dist/chart.umd.min.js" defer></script>
+  <script src="assets/js/config.js" defer></script>
+  <script src="assets/js/vendor/xlsx.min.js" defer></script>
+  <script type="module" src="assets/js/neon-client.mjs"></script>
+  <script src="assets/js/app-api.js" defer></script>
+  <script src="assets/js/app.js" defer></script>
+</head>
+<body>
+  <noscript>
+    <div class="noscript">Aplikasi TEST-SKILL memerlukan JavaScript. Silakan aktifkan JavaScript pada peramban Anda.</div>
+  </noscript>
+
+  <!-- Layar pembuka (splash) -->
+  <div id="splash" aria-label="Memuat aplikasi">
+    <div class="splash-inner">
+      <div class="splash-logo">
+        <span class="pulse-ring r1"></span>
+        <span class="pulse-ring r2"></span>
+        <svg viewBox="0 0 64 64" width="88" height="88" aria-hidden="true">
+          <rect x="6" y="6" width="52" height="52" rx="14" fill="#FFFFFF"/>
+          <path d="M32 14v36M14 32h36" stroke="#0B2447" stroke-width="7" stroke-linecap="round"/>
+          <circle cx="32" cy="32" r="26" fill="none" stroke="#2DD4BF" stroke-width="3"/>
+        </svg>
+      </div>
+      <h1 class="splash-title">TEST-SKILL</h1>
+      <p class="splash-sub">Platform Pengelolaan dan Pelaksanaan Uji Keterampilan SDM Kesehatan</p>
+      <p class="splash-agency">Dinas Kesehatan Kabupaten Kutai Kartanegara</p>
+      <div class="splash-bar"><span></span></div>
+    </div>
+  </div>
+
+  <!-- Halaman masuk -->
+  <section id="login-screen" class="hidden">
+    <div class="login-wrap">
+      <div class="login-brand">
+        <div class="brand-logo">
+          <img src="assets/images/logo.png" width="60" height="60" alt="Logo TEST-SKILL">
+        </div>
+        <h1>TEST-SKILL</h1>
+        <p class="brand-sub">Platform Pengelolaan dan Pelaksanaan<br>Uji Keterampilan SDM Kesehatan</p>
+        <ul class="brand-points">
+          <li>Kelola uji keterampilan tenaga kesehatan secara digital</li>
+          <li>Penilaian kompetensi berbasis indikator dan bobot</li>
+          <li>Hasil ujian tersinkron otomatis ke akun peserta</li>
+          <li>Laporan dan rekapitulasi siap ekspor</li>
+        </ul>
+        <p class="brand-agency">Dinas Kesehatan Kabupaten Kutai Kartanegara</p>
+      </div>
+      <div class="login-card">
+        <h2>Masuk ke Akun Anda</h2>
+        <p class="login-hint">Gunakan username dan kata sandi yang diberikan Superadmin.</p>
+        <form id="login-form" autocomplete="off" novalidate>
+          <div class="field">
+            <label for="login-username">Username</label>
+            <input type="text" id="login-username" name="username" placeholder="Masukkan username" autocomplete="username" required>
+          </div>
+          <div class="field">
+            <label for="login-password">Kata Sandi</label>
+            <div class="pwd-wrap">
+              <input type="password" id="login-password" name="password" placeholder="Masukkan kata sandi" autocomplete="current-password" required>
+              <button type="button" id="toggle-pwd" class="pwd-toggle" aria-label="Tampilkan kata sandi">
+                <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg>
+              </button>
+            </div>
+          </div>
+          <div id="login-error" class="form-alert hidden" role="alert"></div>
+          <button type="submit" id="login-submit" class="btn btn-primary btn-block">Masuk</button>
+        </form>
+        <p class="login-note">Tidak memiliki akun? Pendaftaran mandiri tidak tersedia. Akun dibuat oleh Superadmin Dinas Kesehatan.</p>
+      </div>
+    </div>
+  </section>
+
+  <!-- Kerangka aplikasi (diisi oleh assets/js/app.js sesuai peran) -->
+  <div id="app" class="hidden"></div>
+
+  <!-- Modal -->
+  <div id="modal-root"></div>
+  <!-- Toast -->
+  <div id="toast-root" aria-live="polite"></div>
+</body>
+</html>

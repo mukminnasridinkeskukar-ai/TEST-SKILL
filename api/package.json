@@ -1,0 +1,21 @@
+{
+  "name": "test-skill-api",
+  "version": "2.0.0",
+  "private": true,
+  "description": "TEST-SKILL - Alat CLI (migrate/seed/superadmin/approle/activate) untuk backend Neon PostgreSQL. Frontend berjalan di GitHub Pages tanpa server Node.",
+  "main": "db/migrate.js",
+  "engines": {
+    "node": ">=18"
+  },
+  "scripts": {
+    "migrate": "node db/migrate.js",
+    "seed": "node db/seed.js",
+    "superadmin": "node db/create-superadmin.js",
+    "approle": "node db/create-app-role.js",
+    "activate": "node db/activate-superadmin.js"
+  },
+  "dependencies": {
+    "bcryptjs": "^2.4.3",
+    "pg": "^8.11.5"
+  }
+}
