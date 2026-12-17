@@ -424,7 +424,7 @@ ROUTER.get('/api/results/export', async (ctx) => {
   const columns = [
     { key: 'peserta', label: 'Nama Peserta' }, { key: 'username', label: 'Username' },
     { key: 'nik', label: 'NIK' }, { key: 'profesi', label: 'Profesi' },
-    { key: 'jabatan', label: 'Jabatan' }, { key: 'unit', label: 'Unit Kerja' },
+    { key: 'jabatan', label: 'Jabatan' }, { key: 'unit', label: 'Unit Tujuan' },
     { key: 'skill', label: 'Skill' }, { key: 'penguji', label: 'Penguji' },
     { key: 'skor', label: 'Total Skor' }, { key: 'standar', label: 'Standar Kelulusan' },
     { key: 'status', label: 'Status' }, { key: 'tanggal', label: 'Tanggal Finalisasi' }
