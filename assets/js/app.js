@@ -2584,7 +2584,11 @@ async function vProfilPelamar() {
         '<div class="page-head"><div><h2>Profil Pelamar</h2>' +
           '<div class="sub">Biodata lengkap pelamar yang diinput oleh Superadmin' +
           (isSa ? '. Anda dapat menambah, mengubah, menghapus, dan mengunggah foto pelamar.' : '. Data bersifat read-only dan hanya dapat Anda lihat.') + '</div></div>' +
-          (isSa ? '<div class="page-actions"><button type="button" class="btn btn-primary" id="pp-add">' + icon('plus') + ' Tambah Profil Pelamar</button></div>' : '') +
+          (isSa ? '<div class="page-actions">' +
+            '<button type="button" class="btn btn-outline" id="pp-photozip">' + icon('camera') + ' Foto Massal (ZIP)</button>' +
+            '<button type="button" class="btn btn-outline" id="pp-import">' + icon('report') + ' Upload Massal CSV</button>' +
+            '<button type="button" class="btn btn-primary" id="pp-add">' + icon('plus') + ' Tambah Profil Pelamar</button>' +
+            '</div>' : '') +
         '</div>' +
         '<div class="filter-bar">' +
           '<div class="field grow"><label>Cari Nama / NIK / Profesi / Kode Formasi / Unit</label>' +
@@ -2623,6 +2627,10 @@ async function vProfilPelamar() {
       });
       const addBtn = document.getElementById('pp-add');
       if (addBtn) addBtn.addEventListener('click', () => openApplicantForm(null));
+      const impBtn = document.getElementById('pp-import');
+      if (impBtn) impBtn.addEventListener('click', () => openApplicantImport());
+      const zipBtn = document.getElementById('pp-photozip');
+      if (zipBtn) zipBtn.addEventListener('click', () => openApplicantPhotoZip());
     } catch (err) {
       renderView('Profil Pelamar', errorBlock(err.message));
     }
@@ -2915,6 +2923,661 @@ async function openApplicantForm(id, draft) {
   });
 
   qs('#pf-save').addEventListener('click', () => saveApplicant(collect()));
+}
+
+/* ==========================================================================
+   IMPOR MASSAL PROFIL PELAMAR (CSV) & FOTO MASSAL (ZIP) - khusus Superadmin
+   Alur CSV: pilih berkas -> pratinjau + validasi (lokal & database) + deteksi
+   duplikat -> kebijakan duplikat (lewati/perbarui) -> konfirmasi -> impor
+   bertahap -> laporan hasil (unduh CSV). Logika murni ada di import-utils.js.
+   Alur ZIP: cocokkan berkas foto (JPG/PNG, nama berkas = nomor registrasi)
+   dengan profil, konfirmasi (khusus yang sudah berfoto), unggah, laporan.
+   ========================================================================== */
+const IMP_MAX_FILE = 2 * 1024 * 1024;     // maksimal berkas CSV (2 MB)
+const IMP_MAX_ZIP = 50 * 1024 * 1024;     // maksimal berkas ZIP (50 MB)
+const IMP_MAX_PHOTO = 2 * 1024 * 1024;    // maksimal satu foto (2 MB)
+const IMP_MAX_PHOTOS = 500;               // maksimal foto per ZIP
+
+function impBadge(status) {
+  const map = {
+    valid: ['badge-green', 'Valid'],
+    invalid: ['badge-red', 'Tidak Valid'],
+    duplicate: ['badge-amber', 'Duplikat'],
+    dupfile: ['badge-amber', 'Duplikat (berkas)'],
+    inserted: ['badge-green', 'Ditambahkan'],
+    updated: ['badge-blue', 'Diperbarui'],
+    skipped: ['badge-gray', 'Dilewati'],
+    failed: ['badge-red', 'Gagal'],
+    paired: ['badge-green', 'Terpasang'],
+    conflict: ['badge-red', 'Konflik'],
+    unmatched: ['badge-amber', 'Tidak Cocok'],
+    rejected: ['badge-red', 'Ditolak']
+  };
+  const m = map[status] || ['badge-gray', status || '-'];
+  return '<span class="badge ' + m[0] + '">' + esc(m[1]) + '</span>';
+}
+
+function impChips(list) {
+  return '<div class="imp-chips">' + list.map(x =>
+    '<div class="imp-chip"><div class="imp-chip-val ' + (x.cls || '') + '">' + x.val + '</div>' +
+    '<div class="imp-chip-lbl">' + esc(x.label) + '</div></div>').join('') + '</div>';
+}
+
+function impProgressHtml(id) {
+  return '<div class="imp-progress-wrap"><div class="imp-progress" id="' + id + '-bar"><span style="width:0%"></span></div>' +
+    '<div class="imp-progress-txt" id="' + id + '-txt">Menyiapkan...</div></div>';
+}
+function impSetProgress(id, done, total, text) {
+  const bar = qs('#' + id + '-bar span');
+  const txt = qs('#' + id + '-txt');
+  const pct = total ? Math.round(done / total * 100) : 0;
+  if (bar) bar.style.width = pct + '%';
+  if (txt) txt.textContent = text || ('Memproses ' + done + '/' + total + '...');
+}
+
+function openApplicantImport() {
+  const U = window.TS_IMPORT;
+  if (!U) { toast('Pustaka impor belum termuat. Muat ulang halaman (Ctrl+Shift+R).', 'error'); return; }
+  const st = { rows: [], policy: 'skip', fileName: '', lastSummary: null, finalRows: null, finalCounts: null };
+
+  const step1 = () => {
+    openModal({
+      title: 'Upload Massal CSV - Profil Pelamar',
+      wide: true,
+      body:
+        '<div class="card imp-card">' +
+          '<div class="card-title">' + icon('info') + ' Petunjuk Pengisian</div>' +
+          '<ol class="imp-guide">' +
+            '<li>Unduh <b>template CSV resmi</b> lalu isi satu pelamar per baris. Kolom opsional boleh dikosongkan - jangan mengarang data yang tidak tersedia.</li>' +
+            '<li>Baris header harus persis sama dengan template (30 kolom, urutan bebas). Berkas dengan header berbeda <b>ditolak</b>.</li>' +
+            '<li>Format tanggal <b>YYYY-MM-DD</b> (disarankan; DD/MM/YYYY juga diterima). Tulis NIK dan nomor HP sebagai <b>teks</b> agar angka 0 di depan tidak hilang.</li>' +
+            '<li>IPK dengan titik desimal (mis. 3.55) - koma juga diterima. Maksimal ' + U.LIMITS + ' baris per berkas CSV.</li>' +
+            '<li>Data <b>diperiksa terlebih dahulu</b> (pratinjau, validasi, deteksi duplikat berdasarkan NIK, nomor registrasi, atau nama + tanggal lahir) dan <b>tidak ada yang tersimpan</b> sebelum Anda menekan tombol Impor.</li>' +
+          '</ol>' +
+          '<div class="form-hint">Gelar depan (mis. dr.) dan gelar belakang (mis. S.Kep) digabung menjadi gelar pada profil. ' +
+          'Foto dilengkapi setelah impor melalui edit tiap profil, atau massal melalui tombol <b>Foto Massal (ZIP)</b> (nama berkas foto = nomor registrasi).</div>' +
+        '</div>' +
+        '<div class="imp-actions">' +
+          '<input type="file" id="imp-file" accept=".csv,text/csv" style="display:none">' +
+          '<button type="button" class="btn btn-outline" id="imp-tpl">' + icon('download') + ' Download Template CSV</button>' +
+          '<button type="button" class="btn btn-primary" id="imp-pick">' + icon('report') + ' Pilih File CSV...</button>' +
+        '</div>' +
+        '<div id="imp-err" class="form-alert hidden" style="margin-top:12px"></div>',
+      footer: '<button type="button" class="btn btn-outline" id="imp-cancel">Batal</button>'
+    });
+    qs('#imp-cancel').addEventListener('click', closeModal);
+    qs('#imp-tpl').addEventListener('click', () => {
+      triggerDownload(new Blob([U.buildTemplateCsv()], { type: 'text/csv; charset=utf-8' }), 'template-impor-profil-pelamar.csv');
+      toast('Template CSV diunduh.', 'success');
+    });
+    qs('#imp-pick').addEventListener('click', () => qs('#imp-file').click());
+    qs('#imp-file').addEventListener('change', e => {
+      const f = e.target.files && e.target.files[0];
+      e.target.value = '';
+      if (f) handleFile(f);
+    });
+  };
+
+  const showErr = (msg) => {
+    const box = qs('#imp-err');
+    if (box) { box.textContent = msg; box.classList.remove('hidden'); }
+  };
+
+  const stepParseError = (msg, mapped) => {
+    const detail = mapped ? '<div class="imp-headerr">' +
+      (mapped.missing && mapped.missing.length ? '<div><b>Kolom kurang (' + mapped.missing.length + '):</b> ' + esc(mapped.missing.join(', ')) + '</div>' : '') +
+      (mapped.extra && mapped.extra.length ? '<div><b>Kolom tidak dikenal (' + mapped.extra.length + '):</b> ' + esc(mapped.extra.join(', ')) + '</div>' : '') +
+      '</div>' : '';
+    openModal({
+      title: 'Berkas CSV Ditolak',
+      wide: true,
+      body:
+        '<div class="form-alert">' + esc(String(msg || '').split('\n')[0]) + '</div>' + detail +
+        '<div class="form-hint">Perbaiki berkas mengikuti template resmi lalu unggah ulang. Header harus memuat persis 30 kolom template (nama kolom sama). ' +
+        'Pastikan berkas berformat CSV teks (bukan .xlsx disimpan tanpa konversi).</div>',
+      footer: '<button type="button" class="btn btn-outline" id="imp-back1">Kembali</button>'
+    });
+    qs('#imp-back1').addEventListener('click', step1);
+  };
+
+  const stepChecking = () => {
+    openModal({
+      title: 'Memeriksa Data dengan Database...',
+      wide: true,
+      body: impProgressHtml('imp-prog'),
+      footer: ''
+    });
+  };
+
+  const stepImporting = () => {
+    openModal({
+      title: 'Mengimpor Data...',
+      wide: true,
+      body: impProgressHtml('imp-imp'),
+      footer: '<div class="form-hint">Jangan tutup halaman ini sampai proses selesai.</div>'
+    });
+  };
+
+  /* Pemeriksaan server per batch (read-only). */
+  const runServerCheck = async () => {
+    const rows = st.rows;
+    for (let i = 0; i < rows.length; i += U.CHECK_BATCH) {
+      const batch = rows.slice(i, i + U.CHECK_BATCH);
+      impSetProgress('imp-prog', Math.min(i + batch.length, rows.length), rows.length);
+      const res = await api('POST', '/applicants/import-check?policy=' + st.policy,
+        { rows: batch.map(r => ({ line: r.line, data: r.data })) });
+      const byLine = {};
+      (res.rows || []).forEach(rr => { byLine[rr.line] = rr; });
+      rows.forEach(r => {
+        const rr = byLine[r.line];
+        if (!rr) return;
+        r.serverStatus = rr.status;
+        r.serverErrors = rr.errors || [];
+        r.warnings = rr.warnings || [];
+        r.duplicateOf = rr.duplicate_of || null;
+        r.changes = rr.changes || null;
+      });
+    }
+  };
+
+  /* Gabungkan hasil lokal + server menjadi status akhir per baris. */
+  const computeMerged = () => {
+    let valid = 0, invalid = 0, dup = 0, warning = 0;
+    st.rows.forEach(r => {
+      const localErrs = r.localErrors || [];
+      r.notes = [];
+      if (r.warnings && r.warnings.length) {
+        warning++;
+        r.notes = r.notes.concat(r.warnings.map(w => 'Peringatan: ' + w));
+      }
+      if (localErrs.length) {
+        r.status = 'invalid';
+        r.notes = localErrs.concat(r.notes);
+        invalid++;
+        return;
+      }
+      if (r.inFileDupLine) {
+        r.status = 'dupfile';
+        r.notes.unshift('Duplikat di dalam berkas (sudah diproses pada baris ' + r.inFileDupLine + ').');
+        dup++;
+        return;
+      }
+      if (r.serverStatus === 'invalid') {
+        r.status = 'invalid';
+        r.notes = (r.serverErrors || []).concat(r.notes);
+        invalid++;
+        return;
+      }
+      if (r.serverStatus === 'duplicate') {
+        r.status = 'duplicate';
+        dup++;
+        const d = r.duplicateOf;
+        if (d) {
+          r.notes.unshift('Sudah terdaftar: ' + (d.full_name || '-') +
+            (d.registration_number ? ' (reg. ' + d.registration_number + ')' : '') + '.');
+        }
+        if (r.changes && Object.keys(r.changes).length) {
+          const keys = Object.keys(r.changes);
+          r.notes.push('Kebijakan "perbarui": ' + keys.length + ' kolom akan berubah (' + keys.join(', ') + ').');
+        } else {
+          r.notes.push('Data identik dengan profil yang sudah ada.');
+        }
+        return;
+      }
+      r.status = 'valid';
+      valid++;
+    });
+    st.summary = { total: st.rows.length, valid, invalid, dup, warning };
+    return st.summary;
+  };
+
+  const previewRowHtml = (r) => {
+    const d = r.data;
+    const form = (d.kode_formasi ? '<b>' + esc(d.kode_formasi) + '</b>' : '') +
+      (d.nama_formasi ? (d.kode_formasi ? ' - ' : '') + esc(d.nama_formasi) : '') || '-';
+    const notesHtml = (r.notes || []).length
+      ? '<ul class="imp-notes">' + r.notes.map(n => '<li>' + esc(n) + '</li>').join('') + '</ul>'
+      : '<span class="imp-ok-note">' + icon('check', 12) + ' Siap diimpor</span>';
+    return '<tr>' +
+      '<td>' + r.line + '</td>' +
+      '<td>' + impBadge(r.status) + '</td>' +
+      '<td>' + esc(d.nama_lengkap || '-') + '</td>' +
+      '<td>' + esc(d.nik || '-') + '</td>' +
+      '<td>' + esc(d.nomor_registrasi || '-') + '</td>' +
+      '<td>' + esc(d.profesi || d.jenis_tenaga || '-') + '</td>' +
+      '<td>' + form + '</td>' +
+      '<td>' + esc(d.unit_penempatan || '-') + '</td>' +
+      '<td class="imp-notes-td">' + notesHtml + '</td>' +
+      '</tr>';
+  };
+
+  const stepPreview = () => {
+    const s = computeMerged();
+    const importCount = s.valid + (st.policy === 'update' ? s.dup : 0);
+    const problemRows = st.rows.filter(r => r.status !== 'valid');
+    const validSample = st.rows.filter(r => r.status === 'valid').slice(0, 30);
+    const shown = problemRows.concat(validSample);
+    const table =
+      '<div class="tbl-wrap imp-tbl-wrap"><table class="data imp-tbl"><thead><tr>' +
+      '<th>Baris</th><th>Status</th><th>Nama</th><th>NIK</th><th>Reg.</th><th>Profesi</th><th>Formasi</th><th>Unit</th><th>Keterangan</th>' +
+      '</tr></thead><tbody>' + shown.map(previewRowHtml).join('') + '</tbody></table></div>' +
+      '<div class="table-info" style="margin-top:8px">Menampilkan ' + shown.length + ' baris: seluruh baris bermasalah/duplikat + ' +
+      Math.min(s.valid, 30) + ' baris valid pertama (total data valid: ' + s.valid + ' baris). ' +
+      'Laporan lengkap dapat diunduh setelah impor.</div>';
+
+    openModal({
+      title: 'Pratinjau Impor: ' + st.fileName,
+      wide: true,
+      body:
+        impChips([
+          { label: 'Total Data', val: s.total },
+          { label: 'Valid (baru)', val: s.valid, cls: 'ok' },
+          { label: 'Tidak Valid', val: s.invalid, cls: s.invalid ? 'bad' : '' },
+          { label: 'Duplikat', val: s.dup, cls: s.dup ? 'warn' : '' },
+          { label: 'Dengan Peringatan', val: s.warning, cls: s.warning ? 'warn' : '' }
+        ]) +
+        '<div class="imp-policy">' +
+          '<div class="imp-policy-title">Kebijakan data duplikat (pencocokan berdasarkan NIK, nomor registrasi, atau nama + tanggal lahir):</div>' +
+          '<label class="imp-radio"><input type="radio" name="imp-policy" value="skip"' + (st.policy === 'skip' ? ' checked' : '') + '> ' +
+            '<span><b>Lewati data duplikat</b> (disarankan) - data yang sudah terdaftar tidak diubah.</span></label>' +
+          '<label class="imp-radio"><input type="radio" name="imp-policy" value="update"' + (st.policy === 'update' ? ' checked' : '') + '> ' +
+            '<span><b>Perbarui data yang sudah ada</b> - profil yang cocok ditimpa dengan data CSV (foto tidak berubah). ' +
+            'Rincian perubahan tertulis di kolom keterangan.</span></label>' +
+        '</div>' +
+        table,
+      footer:
+        '<button type="button" class="btn btn-outline" id="imp-back2">Ganti Berkas</button>' +
+        '<button type="button" class="btn btn-primary" id="imp-go"' + (importCount === 0 ? ' disabled' : '') + '>' +
+          icon('check') + ' Impor ' + importCount + ' Data</button>'
+    });
+    document.querySelectorAll('input[name="imp-policy"]').forEach(radio => {
+      radio.addEventListener('change', e => { st.policy = e.target.value; stepPreview(); });
+    });
+    qs('#imp-back2').addEventListener('click', step1);
+    const go = qs('#imp-go');
+    if (go && importCount > 0) go.addEventListener('click', runImport);
+  };
+
+  const runImport = () => {
+    const s = st.summary;
+    const msg = st.policy === 'update'
+      ? 'Impor akan MENAMBAH ' + s.valid + ' profil baru dan MEMPERBARUI ' + s.dup +
+        ' profil yang sudah terdaftar sesuai data CSV (foto dan pembuat data tidak berubah). Data di luar berkas tidak tersentuh. Lanjutkan?'
+      : 'Impor akan MENAMBAH ' + s.valid + ' profil baru. Data duplikat dan tidak valid akan dilewati dan dilaporkan. Lanjutkan?';
+    askConfirm('Konfirmasi Impor Data', msg, 'Ya, Impor Sekarang', st.policy === 'update').then(ok => {
+      if (!ok) { stepPreview(); return; }
+      stepImporting();
+      doImport();
+    });
+  };
+
+  const doImport = async () => {
+    const send = st.rows.filter(r => r.status === 'valid' || (st.policy === 'update' && r.status === 'duplicate'));
+    const results = {};
+    try {
+      for (let i = 0; i < send.length; i += U.IMPORT_BATCH) {
+        const batch = send.slice(i, i + U.IMPORT_BATCH);
+        impSetProgress('imp-imp', Math.min(i + batch.length, send.length), send.length);
+        const res = await api('POST', '/applicants/import?policy=' + st.policy,
+          { rows: batch.map(r => ({ line: r.line, data: r.data })) });
+        (res.rows || []).forEach(rr => { results[rr.line] = rr; });
+        st.lastSummary = res.summary || st.lastSummary;
+      }
+      buildFinalReport(results);
+    } catch (err) {
+      openModal({
+        title: 'Impor Terhenti',
+        wide: true,
+        body:
+          '<div class="form-alert">' + esc(err.message || 'Terjadi kesalahan saat impor.') + '</div>' +
+          '<div class="form-hint">Batch sebelum kemalangan ini <b>kemungkinan sudah tersimpan</b> (tercatat pada audit log). ' +
+          'Periksa daftar kartu Profil Pelamar, lalu koreksi berkas CSV dan impor kembali sisa datanya. ' +
+          'Impor tidak pernah mengubah data di luar baris yang diproses.</div>',
+        footer:
+          '<button type="button" class="btn btn-outline" id="imp-err-close">Lihat Profil Pelamar</button>' +
+          '<button type="button" class="btn btn-primary" id="imp-err-back">Kembali ke Pratinjau</button>'
+      });
+      qs('#imp-err-close').addEventListener('click', () => { closeModal(); vProfilPelamar(); });
+      qs('#imp-err-back').addEventListener('click', stepPreview);
+    }
+  };
+
+  const buildFinalReport = (results) => {
+    st.finalRows = st.rows.map(r => {
+      const base = {
+        line: r.line,
+        name: r.data.nama_lengkap,
+        nik: r.data.nik,
+        registration_number: r.data.nomor_registrasi
+      };
+      const sv = results[r.line];
+      if (sv) {
+        const label = sv.status === 'inserted' ? 'Ditambahkan' : sv.status === 'updated' ? 'Diperbarui'
+          : sv.status === 'skipped' ? 'Dilewati' : 'Gagal';
+        return Object.assign(base, { status: sv.status, statusLabel: label, notes: [sv.reason].filter(Boolean) });
+      }
+      if (r.status === 'invalid') return Object.assign(base, { status: 'failed', statusLabel: 'Gagal', notes: r.notes || [] });
+      if (r.status === 'dupfile' || r.status === 'duplicate') return Object.assign(base, { status: 'skipped', statusLabel: 'Dilewati', notes: r.notes || [] });
+      return Object.assign(base, { status: 'failed', statusLabel: 'Gagal', notes: ['Baris tidak terproses.'] });
+    });
+    const c = { total: st.finalRows.length, inserted: 0, updated: 0, skipped: 0, failed: 0 };
+    st.finalRows.forEach(r => { c[r.status]++; });
+    st.finalCounts = c;
+    stepReport();
+  };
+
+  const stepReport = () => {
+    const c = st.finalCounts;
+    const failedRows = st.finalRows.filter(r => r.status === 'failed');
+    const when = st.lastSummary && st.lastSummary.imported_at ? 'Waktu impor: ' + esc(st.lastSummary.imported_at) + ' (waktu database).' : '';
+    const failedTable = failedRows.length
+      ? '<div class="tbl-wrap imp-tbl-wrap" style="max-height:260px"><table class="data imp-tbl"><thead><tr>' +
+        '<th>Baris</th><th>Nama</th><th>NIK</th><th>Reg.</th><th>Alasan Gagal</th></tr></thead><tbody>' +
+        failedRows.map(r => '<tr><td>' + r.line + '</td><td>' + esc(r.name || '-') + '</td><td>' + esc(r.nik || '-') + '</td><td>' +
+          esc(r.registration_number || '-') + '</td><td class="imp-notes-td"><ul class="imp-notes">' +
+          (r.notes || []).map(n => '<li>' + esc(n) + '</li>').join('') + '</ul></td></tr>').join('') +
+        '</tbody></table></div>'
+      : '<div class="form-hint">' + icon('checkCircle', 14) + ' Tidak ada baris yang gagal.</div>';
+
+    openModal({
+      title: 'Laporan Hasil Impor',
+      wide: true,
+      body:
+        impChips([
+          { label: 'Data dalam CSV', val: c.total },
+          { label: 'Ditambahkan', val: c.inserted, cls: 'ok' },
+          { label: 'Diperbarui', val: c.updated, cls: 'ok' },
+          { label: 'Dilewati (duplikat)', val: c.skipped, cls: c.skipped ? 'warn' : '' },
+          { label: 'Gagal', val: c.failed, cls: c.failed ? 'bad' : '' }
+        ]) +
+        '<div class="imp-done-note">' + icon('checkCircle') + ' Impor selesai' + (when ? ' - ' + when : '') +
+        '. Data baru langsung tampil pada daftar kartu Profil Pelamar dan tersimpan permanen di database. ' +
+        'Seluruh aksi tercatat pada audit log.</div>' +
+        failedTable,
+      footer:
+        '<button type="button" class="btn btn-outline" id="imp-rep-dl">' + icon('download') + ' Download Laporan CSV</button>' +
+        (failedRows.length ? '<button type="button" class="btn btn-outline" id="imp-fail-dl">' + icon('download') + ' Download Data Gagal</button>' : '') +
+        '<button type="button" class="btn btn-primary" id="imp-close">' + icon('check') + ' Kembali ke Profil Pelamar</button>'
+    });
+    qs('#imp-rep-dl').addEventListener('click', () => {
+      triggerDownload(new Blob([U.buildImportReportCsv(st.finalRows)], { type: 'text/csv; charset=utf-8' }),
+        'laporan-impor-profil-pelamar-' + U.stamp() + '.csv');
+    });
+    const fd = qs('#imp-fail-dl');
+    if (fd) fd.addEventListener('click', () => {
+      triggerDownload(new Blob([U.buildFailedCsv(failedRows)], { type: 'text/csv; charset=utf-8' }),
+        'data-gagal-impor-' + U.stamp() + '.csv');
+    });
+    qs('#imp-close').addEventListener('click', () => { closeModal(); vProfilPelamar(); });
+  };
+
+  const handleFile = async (f) => {
+    if (!/\.csv$/i.test(f.name)) { showErr('Berkas harus berekstensi .csv (simpan ulang dari Excel: Save As -> CSV UTF-8).'); return; }
+    if (f.size > IMP_MAX_FILE) { showErr('Ukuran berkas maksimal 2 MB.'); return; }
+    st.fileName = f.name;
+    let text;
+    try { text = await f.text(); }
+    catch (_) { showErr('Berkas tidak dapat dibaca. Pastikan berkas CSV teks biasa.'); return; }
+
+    const parsed = U.parseCsv(text);
+    if (!parsed.ok) { stepParseError(parsed.error); return; }
+    const mapped = U.mapRecords(parsed.records);
+    if (!mapped.ok) {
+      let msg;
+      if (mapped.noData) msg = 'Berkas hanya berisi header / tidak ada baris data.';
+      else msg = 'Header CSV tidak sesuai template resmi.';
+      stepParseError(msg, mapped);
+      return;
+    }
+    if (mapped.rows.length > U.LIMITS) {
+      stepParseError('Jumlah baris data ' + mapped.rows.length + ' melebihi batas ' + U.LIMITS + ' per berkas. Pisahkan menjadi beberapa berkas.');
+      return;
+    }
+    st.rows = U.markInFileDuplicates(mapped.rows);
+    stepChecking();
+    try {
+      await runServerCheck();
+    } catch (err) {
+      stepParseError('Pemeriksaan ke database gagal: ' + (err.message || 'kesalahan jaringan'));
+      return;
+    }
+    stepPreview();
+  };
+
+  step1();
+}
+
+/* ==========================================================================
+   FOTO MASSAL (ZIP) - khusus Superadmin
+   Berkas ZIP berisi JPG/PNG; NAMA BERKAS (tanpa ekstensi) harus sama dengan
+   nomor registrasi pelamar. Foto yang tidak cocok TIDAK dipasangkan otomatis.
+   Foto yang sudah ada hanya ditimpa setelah konfirmasi eksplisit.
+   ========================================================================== */
+async function openApplicantPhotoZip() {
+  const U = window.TS_IMPORT;
+  if (typeof JSZip === 'undefined') { toast('Pustaka ZIP belum termuat. Muat ulang halaman (Ctrl+Shift+R).', 'error'); return; }
+
+  openModal({ title: 'Foto Massal (ZIP) - Profil Pelamar', body: loadingBlock(8), wide: true });
+  const profiles = [];
+  try {
+    let page = 1, total = 0;
+    do {
+      const d = await api('GET', '/applicants?page=' + page + '&per_page=60');
+      total = d.total || 0;
+      (d.data || []).forEach(r => profiles.push(r));
+      page++;
+    } while (profiles.length < total && page <= 100);
+  } catch (err) {
+    openModal({ title: 'Foto Massal (ZIP)', body: errorBlock(err.message), wide: true });
+    return;
+  }
+
+  const byReg = {};
+  const dupRegs = {};
+  profiles.forEach(p => {
+    const reg = String(p.registration_number || '').trim();
+    if (!reg) return;
+    if (byReg.hasOwnProperty(reg)) { dupRegs[reg] = true; delete byReg[reg]; }
+    else byReg[reg] = p;
+  });
+  const noRegCount = profiles.filter(p => !String(p.registration_number || '').trim()).length;
+  const photoCount = profiles.filter(p => !!p.photo_path).length;
+
+  const step1 = () => {
+    openModal({
+      title: 'Foto Massal (ZIP) - Profil Pelamar',
+      wide: true,
+      body:
+        '<div class="card imp-card">' +
+          '<div class="card-title">' + icon('info') + ' Cara Kerja</div>' +
+          '<ol class="imp-guide">' +
+            '<li>Susun foto (JPG/JPEG/PNG, maks 2 MB per foto) ke dalam satu berkas <b>ZIP</b>.</li>' +
+            '<li>Nama berkas foto <b>tanpa ekstensi harus sama dengan nomor registrasi</b> pelamar, mis. berkas <b>REG-2026-001.jpg</b> dipasangkan ke pelamar dengan nomor registrasi REG-2026-001.</li>' +
+            '<li>Sistem mencocokkan berdasarkan nomor registrasi; berkas yang tidak cocok <b>tidak</b> dipasangkan ke pelamar lain dan dilaporkan.</li>' +
+            '<li>Foto yang sudah ada <b>hanya ditimpa setelah Anda mengonfirmasi</b>.</li>' +
+            '<li>Maksimal ' + IMP_MAX_PHOTOS + ' foto per ZIP (ukuran ZIP maksimal 50 MB).</li>' +
+          '</ol>' +
+          '<div class="form-hint">Terdaftar: <b>' + profiles.length + '</b> profil (' + photoCount + ' sudah berfoto, ' + noRegCount +
+          ' tanpa nomor registrasi - tidak dapat dicocokkan).</div>' +
+        '</div>' +
+        '<div class="imp-actions">' +
+          '<input type="file" id="zip-file" accept=".zip,application/zip" style="display:none">' +
+          '<button type="button" class="btn btn-primary" id="zip-pick">' + icon('camera') + ' Pilih File ZIP...</button>' +
+        '</div>' +
+        '<div id="zip-err" class="form-alert hidden" style="margin-top:12px"></div>',
+      footer: '<button type="button" class="btn btn-outline" id="zip-cancel">Batal</button>'
+    });
+    qs('#zip-cancel').addEventListener('click', closeModal);
+    qs('#zip-pick').addEventListener('click', () => qs('#zip-file').click());
+    qs('#zip-file').addEventListener('change', e => {
+      const f = e.target.files && e.target.files[0];
+      e.target.value = '';
+      if (f) handleZip(f);
+    });
+  };
+
+  const showZipErr = (msg) => {
+    const box = qs('#zip-err');
+    if (box) { box.textContent = msg; box.classList.remove('hidden'); }
+  };
+
+  const handleZip = async (f) => {
+    if (!/\.zip$/i.test(f.name)) { showZipErr('Berkas harus berekstensi .zip.'); return; }
+    if (f.size > IMP_MAX_ZIP) { showZipErr('Ukuran ZIP maksimal 50 MB.'); return; }
+    showZipErr('');
+    let zip;
+    try { zip = await JSZip.loadAsync(f); }
+    catch (_) { showZipErr('ZIP tidak dapat dibaca (berkas rusak atau bukan ZIP).'); return; }
+
+    const entries = [];
+    zip.forEach((path, entry) => {
+      if (entry.dir) return;
+      const base = path.split('/').pop() || '';
+      if (!base || base.charAt(0) === '.' || /__MACOSX/i.test(path)) return;
+      const m = base.match(/\.(jpe?g|png)$/i);
+      if (!m) return;
+      entries.push({ path, base, ext: m[1].toLowerCase() });
+    });
+    if (!entries.length) { showZipErr('Tidak ada berkas JPG/JPEG/PNG di dalam ZIP.'); return; }
+    if (entries.length > IMP_MAX_PHOTOS) { showZipErr('Jumlah foto ' + entries.length + ' melebihi batas ' + IMP_MAX_PHOTOS + ' per ZIP.'); return; }
+
+    openModal({ title: 'Mencocokkan Foto...', body: impProgressHtml('zip-prog'), wide: true, footer: '' });
+    const matched = [], others = [];
+    let done = 0;
+    for (const en of entries) {
+      const stem = en.base.replace(/\.[^.]+$/, '').trim();
+      impSetProgress('zip-prog', ++done, entries.length, 'Mencocokkan ' + done + '/' + entries.length + ' berkas...');
+      if (dupRegs[stem]) {
+        others.push({ file: en.base, reg: stem, status: 'conflict', profile: '-', note: 'Nomor registrasi ini dipakai lebih dari satu profil - tidak dipasangkan otomatis.' });
+        continue;
+      }
+      const p = byReg[stem];
+      if (!p) {
+        others.push({ file: en.base, reg: stem, status: 'unmatched', profile: '-', note: 'Nomor registrasi tidak ditemukan pada profil manapun.' });
+        continue;
+      }
+      let blob;
+      try { blob = await zip.file(en.path).async('blob'); }
+      catch (_) { others.push({ file: en.base, reg: stem, status: 'rejected', profile: '-', note: 'Isi berkas tidak dapat dibaca.' }); continue; }
+      if (blob.size > IMP_MAX_PHOTO) {
+        others.push({ file: en.base, reg: stem, status: 'rejected', profile: '-', note: 'Ukuran foto melebihi 2 MB.' });
+        continue;
+      }
+      matched.push({
+        file: en.base, reg: stem, status: 'paired',
+        profile: p.full_name, profileId: p.id,
+        hasExisting: !!p.photo_path,
+        blob, mime: en.ext === 'png' ? 'image/png' : 'image/jpeg'
+      });
+    }
+    stepMatchResult(matched, others);
+  };
+
+  const stepMatchResult = (matched, others) => {
+    const overwrite = matched.filter(m => m.hasExisting).length;
+    const rowsHtml = matched.map(m =>
+      '<tr><td>' + esc(m.file) + '</td><td>' + esc(m.reg) + '</td><td>' + impBadge('paired') + '</td>' +
+      '<td>' + esc(m.profile) + '</td><td>' + (m.hasExisting ? '<span class="imp-warn-note">akan mengganti foto lama</span>' : 'foto baru') + '</td></tr>'
+    ).join('') + others.map(o =>
+      '<tr><td>' + esc(o.file) + '</td><td>' + esc(o.reg) + '</td><td>' + impBadge(o.status) + '</td>' +
+      '<td>' + esc(o.profile) + '</td><td>' + esc(o.note) + '</td></tr>'
+    ).join('');
+    const table = (matched.length + others.length)
+      ? '<div class="tbl-wrap imp-tbl-wrap" style="max-height:300px"><table class="data imp-tbl"><thead><tr>' +
+        '<th>Berkas</th><th>Registrasi</th><th>Status</th><th>Profil</th><th>Keterangan</th></tr></thead><tbody>' +
+        rowsHtml + '</tbody></table></div>'
+      : '';
+    const unmatchedCount = others.filter(o => o.status !== 'rejected').length;
+    openModal({
+      title: 'Hasil Pencocokan Foto ZIP',
+      wide: true,
+      body:
+        impChips([
+          { label: 'Foto dalam ZIP', val: matched.length + others.length },
+          { label: 'Cocok', val: matched.length, cls: matched.length ? 'ok' : '' },
+          { label: 'Ganti Foto Lama', val: overwrite, cls: overwrite ? 'warn' : '' },
+          { label: 'Tidak Cocok/Konflik', val: unmatchedCount, cls: unmatchedCount ? 'warn' : '' },
+          { label: 'Ditolak', val: others.filter(o => o.status === 'rejected').length, cls: '' }
+        ]) +
+        '<div class="form-hint">Berkas yang "Tidak Cocok/Konflik" tidak akan dipasangkan ke pelamar manapun. ' +
+        'Profil tanpa berkas foto di ZIP dapat dilengkapi melalui edit profil masing-masing.</div>' +
+        table,
+      footer:
+        (matched.length ? '<button type="button" class="btn btn-primary" id="zip-go">' + icon('check') + ' Unggah ' + matched.length + ' Foto</button>' : '') +
+        '<button type="button" class="btn btn-outline" id="zip-back">Pilih ZIP Lain</button>'
+    });
+    qs('#zip-back').addEventListener('click', step1);
+    const go = qs('#zip-go');
+    if (go && matched.length) go.addEventListener('click', () => {
+      const msg = overwrite
+        ? matched.length + ' foto akan diunggah. Perhatian: ' + overwrite + ' di antaranya akan MENGGANTI foto yang sudah ada pada profil terkait. Lanjutkan?'
+        : matched.length + ' foto akan diunggah dan dipasangkan sesuai nomor registrasi. Lanjutkan?';
+      askConfirm('Konfirmasi Unggah Foto Massal', msg, 'Ya, Unggah Sekarang', overwrite > 0).then(ok => {
+        if (!ok) { stepMatchResult(matched, others); return; }
+        uploadPhotos(matched, others);
+      });
+    });
+  };
+
+  const stepUploading = () => {
+    openModal({
+      title: 'Mengunggah Foto...',
+      body: impProgressHtml('zip-up'),
+      wide: true,
+      footer: '<div class="form-hint">Jangan tutup halaman ini sampai proses selesai.</div>'
+    });
+  };
+
+  const uploadPhotos = async (matched, others) => {
+    stepUploading();
+    const results = [];
+    let ok = 0, bad = 0, done = 0;
+    for (const m of matched) {
+      try {
+        const fd = new FormData();
+        fd.append('photo', new File([m.blob], m.file, { type: m.mime }));
+        await api('POST', '/applicants/' + encodeURIComponent(m.profileId) + '/photo', fd);
+        results.push({ file: m.file, reg: m.reg, status: 'paired', profile: m.profile, note: m.hasExisting ? 'Foto lama diganti.' : 'Foto baru dipasangkan.' });
+        ok++;
+      } catch (err) {
+        results.push({ file: m.file, reg: m.reg, status: 'failed', profile: m.profile, note: err.message || 'Gagal unggah.' });
+        bad++;
+      }
+      done++;
+      impSetProgress('zip-up', done, matched.length);
+    }
+    stepPhotoReport(results, ok, bad, others);
+  };
+
+  const stepPhotoReport = (results, ok, bad, others) => {
+    const table = '<div class="tbl-wrap imp-tbl-wrap" style="max-height:300px"><table class="data imp-tbl"><thead><tr>' +
+      '<th>Berkas</th><th>Registrasi</th><th>Status</th><th>Profil</th><th>Keterangan</th></tr></thead><tbody>' +
+      results.concat(others || []).map(r => '<tr><td>' + esc(r.file) + '</td><td>' + esc(r.reg) + '</td><td>' + impBadge(r.status) + '</td>' +
+        '<td>' + esc(r.profile) + '</td><td>' + esc(r.note) + '</td></tr>').join('') +
+      '</tbody></table></div>';
+    openModal({
+      title: 'Laporan Foto Massal',
+      wide: true,
+      body:
+        impChips([
+          { label: 'Terpasang', val: ok, cls: 'ok' },
+          { label: 'Gagal', val: bad, cls: bad ? 'bad' : '' },
+          { label: 'Tidak Dipasangkan', val: (others || []).length, cls: (others || []).length ? 'warn' : '' }
+        ]) +
+        '<div class="imp-done-note">' + icon('checkCircle') + ' Selesai. Foto tersimpan permanen di database dan tampil pada kartu serta popup detail profil.</div>' +
+        table,
+      footer:
+        '<button type="button" class="btn btn-outline" id="zip-rep-dl">' + icon('download') + ' Download Laporan Foto CSV</button>' +
+        '<button type="button" class="btn btn-primary" id="zip-close">' + icon('check') + ' Kembali ke Profil Pelamar</button>'
+    });
+    qs('#zip-rep-dl').addEventListener('click', () => {
+      triggerDownload(new Blob([U.buildPhotoReportCsv(results.concat(others || []))], { type: 'text/csv; charset=utf-8' }),
+        'laporan-foto-massal-' + U.stamp() + '.csv');
+    });
+    qs('#zip-close').addEventListener('click', () => { closeModal(); vProfilPelamar(); });
+  };
+
+  step1();
 }
 
 /* ==========================================================================

@@ -111,3 +111,6 @@ Panduan lengkap langkah demi langkah: **[docs/MULAI-CEPAT-DEPLOY.md](MULAI-CEPAT
 
 Dokumen lain: [DEPLOYMENT.md](DEPLOYMENT.md) - [NEON-SETUP.md](NEON-SETUP.md) -
 [SUPERADMIN-ACCESS.md](SUPERADMIN-ACCESS.md) - [TESTING-CHECKLIST.md](TESTING-CHECKLIST.md).
+
+- PETUNJUK-IMPORT-CSV.md             Panduan fitur Upload Massal CSV & Foto Massal (ZIP)
+- LAPORAN-PERUBAHAN-IMPORT-CSV.md     Laporan perubahan fitur impor massal

@@ -149,3 +149,11 @@ untuk migrasi dan provisioning akun.
   default, dan superadmin pertama.
 - Kata sandi tidak pernah tampil pada tabel/log; kata sandi sementara hanya tampil sekali.
 - Tidak ada `localStorage`/`sessionStorage`: data aplikasi seluruhnya berada di Neon PostgreSQL.
+
+## Impor Massal Profil Pelamar (Superadmin)
+
+- Halaman Profil Pelamar -> **Upload Massal CSV**: template resmi 30 kolom,
+  pratinjau + validasi, kebijakan duplikat (lewati/perbarui), laporan hasil.
+- **Foto Massal (ZIP)**: pasangkan foto berdasarkan nama berkas = nomor registrasi.
+- Panduan: `docs/PETUNJUK-IMPORT-CSV.md`; migrasi: `api/db/applicant-import.sql`
+  (Neon SQL Editor atau `npm run migrate`). Lihat `docs/LAPORAN-PERUBAHAN-IMPORT-CSV.md`.

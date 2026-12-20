@@ -38,6 +38,7 @@ async function main() {
   await runFile('db/schema.sql (tabel dasar)', path.join(__dirname, 'schema.sql'));
   await runFile('db/backend.sql (fungsi backend ts_*)', path.join(__dirname, 'backend.sql'));
   await runFile('db/applicant-profiles.sql (fitur Profil Pelamar)', path.join(__dirname, 'applicant-profiles.sql'));
+  await runFile('db/applicant-import.sql (impor massal CSV Profil Pelamar)', path.join(__dirname, 'applicant-import.sql'));
 
   const row = await q1(
     `SELECT count(*)::int AS c FROM information_schema.tables

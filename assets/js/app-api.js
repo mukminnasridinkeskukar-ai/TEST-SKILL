@@ -720,6 +720,19 @@ ROUTER.get('/api/applicant-blob/:id', async (ctx) => {
   return data;
 });
 
+/* ---- Impor massal Profil Pelamar (CSV) - khusus Superadmin ---------------- */
+/* Pemeriksaan (validasi + deteksi duplikat) - TIDAK menyimpan apa pun. */
+ROUTER.post('/api/applicants/import-check', async (ctx) => {
+  return await callFn('ts_applicant_import_check', ['uuid', 'jsonb', 'text'],
+    [tsToken(), JSON.stringify(ctx.body || {}), (ctx.query.policy === 'update' ? 'update' : 'skip')]);
+}, SA);
+
+/* Eksekusi impor (atomik per baris, laporan lengkap, tercatat di audit). */
+ROUTER.post('/api/applicants/import', async (ctx) => {
+  return await callFn('ts_applicant_import_apply', ['uuid', 'jsonb', 'text', 'text', 'text'],
+    [tsToken(), JSON.stringify(ctx.body || {}), (ctx.query.policy === 'update' ? 'update' : 'skip'), null, UA]);
+}, SA);
+
 /* ------------------------------ Dispatch ----------------------------------- */
 async function dispatch(method, urlPath, body, formData) {
   const u = new URL(urlPath, 'https://internal');

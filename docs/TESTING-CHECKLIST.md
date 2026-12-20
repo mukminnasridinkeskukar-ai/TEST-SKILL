@@ -99,3 +99,34 @@ penilaian, koreksi, laporan, audit, avatar, ekspor CSV/XLSX) - lihat bagian bawa
 Menjalankan ulang suite otomatis di komputer (opsional, butuh PostgreSQL lokal):
 lihat skrip di folder pengembangan; alur inti: `fake-neon-proxy.mjs` (proxy /sql)
 + `run-e2e.mjs`.
+
+---
+
+## Checklist Uji Fitur Impor Massal CSV & Foto Massal ZIP (Superadmin)
+
+> Dijalankan pada produksi setelah migrasi `api/db/applicant-import.sql`
+> diterapkan dan frontend terbit. Semua butir dilakukan dari akun sesuai peran.
+
+1. [ ] Download template CSV berhasil; berisi 30 kolom header, tanpa baris contoh.
+2. [ ] Upload CSV valid berhasil: pratinjau tampil, impor berjalan, laporan menunjukkan "Ditambahkan" sesuai jumlah baris.
+3. [ ] Upload CSV dengan header tidak sesuai ditolak dengan pesan jelas (daftar kolom kurang / tidak dikenal).
+4. [ ] Baris kosong dan baris tidak valid teridentifikasi dengan alasan pada pratinjau, tidak ikut diimpor.
+5. [ ] NIK dan nomor HP dengan angka 0 di depan tersimpan dan tampil utuh (periksa popup detail).
+6. [ ] Duplikat terdeteksi (NIK / nomor registrasi / nama + tanggal lahir) dan ditandai DUPLIKAT dengan nama profil sumber.
+7. [ ] Kebijakan "Lewati duplikat" berjalan: data lama tidak berubah, laporan menunjukkan "Dilewati".
+8. [ ] Kebijakan "Perbarui data" berjalan setelah konfirmasi: kolom berubah sesuai CSV, foto dan pembuat data tetap.
+9. [ ] Data hasil impor langsung tampil pada daftar kartu Profil Pelamar.
+10. [ ] Popup detail menampilkan seluruh data hasil impor (kelompok A-D lengkap, kolom kosong tampil "-").
+11. [ ] Foto dapat dilengkapi: manual via edit profil, dan massal via ZIP (nama berkas = nomor registrasi); berkas tak cocok tidak dipasangkan; foto lama ditimpa hanya setelah konfirmasi.
+12. [ ] Laporan hasil impor dan daftar data gagal dapat diunduh (CSV berisi nomor baris + alasan).
+13. [ ] Penguji/Pewawancara tidak melihat tombol Upload Massal CSV / Foto Massal; panggilan langsung endpoint impor ditolak (403/TS403); Peserta juga ditolak.
+14. [ ] Fitur input manual yang sudah ada (tambah, edit, hapus, foto, pratinjau) tetap berfungsi normal.
+15. [ ] Tidak ada data lama yang hilang atau berubah tanpa persetujuan (verifikasi jumlah kartu sebelum/sesudah impor; audit log memuat aksi impor).
+
+### Hasil uji otomatis (lingkungan pengembangan, backend stub)
+- Unit `import-utils.js`: 35/35 PASS (parser CSV, header, validasi, NIK/HP nol depan,
+  tanggal, duplikat dalam berkas, formula injection, laporan).
+- E2E Chromium (alur UI asli, backend stub): 41/41 PASS (template, header ditolak,
+  pratinjau, kebijakan lewati/perbarui, konfirmasi, laporan, foto ZIP).
+- Validasi SQL: seluruh statement + 6 badan fungsi PL/pgSQL baru lolos parser
+  PostgreSQL asli (libpg_query); fungsi Profil Pelamar lama sebagai pembanding.
