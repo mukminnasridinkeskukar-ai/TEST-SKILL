@@ -8,7 +8,7 @@ Dokumen arsitektur & operasional. Panduan langkah demi langkah ada di
 ```
 +-----------------------------+        HTTPS (fetch, /sql)      +---------------------------+
 |  GitHub Pages (statis)      | -------------------------------> |  Neon PostgreSQL          |
-|  index.html, assets/js/app.js,     |   @neondatabase/serverless      |  - 20 tabel (schema.sql)  |
+|  index.html, assets/js/app.js,     |   @neondatabase/serverless      |  - 21 tabel (schema.sql + applicant-profiles.sql)  |
 |  assets/js/neon-client.mjs,        |   peran DB TERBATAS ts_app      |  - fungsi backend ts_*    |
 |  assets/js/app-api.js, assets/js/config.js|                                 |    (backend.sql)          |
 +-----------------------------+                                 +---------------------------+

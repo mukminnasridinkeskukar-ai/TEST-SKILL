@@ -404,6 +404,7 @@ const MENUS = {
   penguji: [
     { hash: '#/dashboard', label: 'Dashboard', ico: 'dashboard', title: 'Dashboard Penguji' },
     { hash: '#/peserta-uji', label: 'Peserta Uji', ico: 'users', title: 'Peserta Uji' },
+    { hash: '#/profil-pelamar', label: 'Profil Pelamar', ico: 'user', title: 'Profil Pelamar' },
     { hash: '#/penetapan', label: 'Penetapan Skill', ico: 'clipboard', title: 'Penetapan Skill & Jadwal' },
     { hash: '#/kompetensi', label: 'Daftar Kompetensi', ico: 'book', title: 'Daftar Kompetensi' },
     { hash: '#/penilaian', label: 'Penilaian', ico: 'edit', title: 'Pelaksanaan Penilaian' },
@@ -412,6 +413,7 @@ const MENUS = {
   superadmin: [
     { hash: '#/dashboard', label: 'Dashboard', ico: 'dashboard', title: 'Dashboard Eksekutif' },
     { hash: '#/akun', label: 'Manajemen Akun', ico: 'users', title: 'Manajemen Akun' },
+    { hash: '#/profil-pelamar', label: 'Profil Pelamar', ico: 'user', title: 'Profil Pelamar' },
     { hash: '#/master-skill', label: 'Master Data Skill', ico: 'list', title: 'Master Data Skill' },
     { hash: '#/master-kompetensi', label: 'Master Kompetensi', ico: 'book', title: 'Master Data Kompetensi' },
     { hash: '#/ujian', label: 'Manajemen Ujian', ico: 'calendar', title: 'Manajemen Ujian' },
@@ -438,7 +440,8 @@ const ROUTES = {
   'ujian':              { title: 'Manajemen Ujian', view: () => vManajemenUjian(), roles: ['superadmin'] },
   'hasil':              { title: 'Manajemen Hasil Ujian', view: () => vManajemenHasil(), roles: ['superadmin'] },
   'laporan':            { title: 'Laporan & Rekapitulasi', view: type => type ? vLaporanDetail(type) : vLaporan(), roles: ['superadmin'], param: true },
-  'audit':              { title: 'Audit Log', view: () => vAuditLog(), roles: ['superadmin'] }
+  'audit':              { title: 'Audit Log', view: () => vAuditLog(), roles: ['superadmin'] },
+  'profil-pelamar':     { title: 'Profil Pelamar', view: () => vProfilPelamar(), roles: ['superadmin', 'penguji'] }
 };
 
 function buildShell() {
@@ -2438,6 +2441,480 @@ function openAuditDetail(l) {
       '<div style="font-weight:700;color:var(--navy);margin:14px 0 8px">Data Lama</div>' + json(l.old_values) +
       '<div style="font-weight:700;color:var(--navy);margin:14px 0 8px">Data Baru</div>' + json(l.new_values)
   });
+}
+
+/* ==========================================================================
+   PROFIL PELAMAR (fitur baru)
+   - Superadmin: menambah, mengubah, menghapus, mengunggah foto, pratinjau.
+   - Penguji: hanya melihat (read-only).
+   - Akun peserta tidak memiliki menu maupun akses (route + API terkunci,
+     validasi peran dijalankan kembali DI DALAM database).
+   ========================================================================== */
+const PP = { q: '', profession: '', formation: '', unit: '', page: 1, filters: null };
+
+const RELIGION_OPTS = ['Islam', 'Kristen Protestan', 'Kristen Katolik', 'Hindu', 'Buddha', 'Khonghucu'];
+const MARITAL_OPTS = ['Belum Menikah', 'Menikah', 'Cerai Hidup', 'Cerai Mati'];
+const EDU_OPTS = ['SMA/SMK', 'D1', 'D2', 'D3', 'D4', 'S1', 'Profesi', 'S2', 'S3'];
+
+/* Foto pelamar: gambar asli (data: URL hasil hydrasi) atau placeholder yang jelas.
+   Rasio pasfoto 4x6 cm (2:3) dipertahankan dengan aspect-ratio + object-fit cover. */
+function applicantPhotoHtml(url, name, cls) {
+  if (url) {
+    return '<span class="' + cls + '"><img src="' + esc(url) + '" alt="Foto ' + esc(name || '') +
+      '" onerror="this.closest(\'.applicant-photo, .apt-photo\').classList.add(\'no-img\'); this.remove()"></span>';
+  }
+  return '<span class="' + cls + ' applicant-photo-empty">' +
+    '<svg viewBox="0 0 24 24" width="46" height="46" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' +
+      '<path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/>' +
+    '</svg>' +
+    '<span class="ph-label">Foto Belum Ada</span></span>';
+}
+
+function applicantFullName(r) {
+  return (r.full_name || '-') + (r.academic_title ? ', ' + r.academic_title : '');
+}
+
+function applicantCards(rows) {
+  return '<div class="applicant-grid">' + rows.map(r =>
+    '<article class="applicant-card" data-apt="' + esc(r.id) + '" tabindex="0" role="button" ' +
+      'aria-label="Buka profil ' + esc(r.full_name) + '">' +
+      applicantPhotoHtml(r.photo_url, r.full_name, 'applicant-photo') +
+      '<div class="applicant-body">' +
+        '<div class="applicant-name" title="' + esc(applicantFullName(r)) + '">' + esc(r.full_name) + '</div>' +
+        (r.academic_title ? '<div class="applicant-gelar">' + esc(r.academic_title) + '</div>' : '') +
+        '<div class="applicant-prof">' + icon('award', 13) + ' ' + esc(r.profession || r.health_worker_type || '-') + '</div>' +
+        '<div class="applicant-formasi">' + icon('clipboard', 13) + ' ' +
+          (r.formation_code ? '<b>' + esc(r.formation_code) + '</b>' + (r.formation_name ? ' - ' + esc(r.formation_name) : '') : esc(r.formation_name || '-')) +
+        '</div>' +
+        '<div class="applicant-unit">' + icon('building', 13) + ' ' + esc(r.placement_unit || '-') + '</div>' +
+        '<div class="applicant-open">' + icon('eye', 13) + ' Lihat Profil</div>' +
+      '</div>' +
+    '</article>'
+  ).join('') + '</div>';
+}
+
+function applicantDl(pairs) {
+  return '<dl class="dl">' + pairs.map(pr =>
+    '<dt>' + pr[0] + '</dt><dd>' + (pr[1] === null || pr[1] === undefined || pr[1] === '' ? '-' : pr[1]) + '</dd>'
+  ).join('') + '</dl>';
+}
+
+/* Profil lengkap dikelompokkan: A. Identitas, B. Pendidikan, C. Profesi,
+   D. Pendaftaran. Data kosong ditampilkan "-". Dipakai oleh popup detail
+   dan pratinjau sebelum simpan. */
+function applicantDetailHtml(p, photoUrl) {
+  const genderText = p.gender === 'L' ? 'Laki-laki' : p.gender === 'P' ? 'Perempuan' : '';
+  const sec = (t, inner) =>
+    '<div class="apt-sec"><div class="apt-sec-title">' + t + '</div>' + inner + '</div>';
+  return '<div class="apt-head">' +
+      applicantPhotoHtml(photoUrl, p.full_name, 'apt-photo') +
+      '<div class="apt-idbox">' +
+        '<div class="apt-name">' + esc(applicantFullName(p)) + '</div>' +
+        '<div class="apt-sub">' + esc(p.profession || p.health_worker_type || 'Profesi belum diisi') +
+          (p.position ? ' - ' + esc(p.position) : '') + '</div>' +
+        '<div class="apt-chips">' +
+          (p.formation_code ? '<span class="badge badge-navy">Formasi ' + esc(p.formation_code) + '</span>' : '') +
+          (p.placement_unit ? '<span class="badge badge-teal">' + esc(p.placement_unit) + '</span>' : '') +
+          (p.registration_number ? '<span class="badge badge-gray">Reg. ' + esc(p.registration_number) + '</span>' : '') +
+        '</div>' +
+      '</div>' +
+    '</div>' +
+    sec('A. Identitas &amp; Biodata', applicantDl([
+      ['Nama Lengkap', esc(p.full_name)],
+      ['Gelar Akademik/Profesi', esc(p.academic_title)],
+      ['NIK', esc(p.nik)],
+      ['Tempat Lahir', esc(p.place_of_birth)],
+      ['Tanggal Lahir', fmtD(p.date_of_birth)],
+      ['Jenis Kelamin', esc(genderText)],
+      ['Agama', esc(p.religion)],
+      ['Status Perkawinan', esc(p.marital_status)],
+      ['Alamat Lengkap', esc(p.address)],
+      ['Nomor HP/WhatsApp', esc(p.phone)],
+      ['Email', esc(p.email)]
+    ])) +
+    sec('B. Pendidikan', applicantDl([
+      ['Pendidikan Terakhir', esc(p.last_education)],
+      ['Institusi Pendidikan', esc(p.education_institution)],
+      ['Program Studi', esc(p.study_program)],
+      ['Tahun Lulus', p.graduation_year === null || p.graduation_year === undefined ? '' : esc(p.graduation_year)],
+      ['IPK', p.gpa === null || p.gpa === undefined ? '' : fmtNum(p.gpa)]
+    ])) +
+    sec('C. Informasi Profesi', applicantDl([
+      ['Jenis Tenaga (Medis/Kesehatan)', esc(p.health_worker_type)],
+      ['Profesi', esc(p.profession)],
+      ['Jabatan', esc(p.position)],
+      ['Nomor STR', esc(p.str_number)],
+      ['Masa Berlaku STR', fmtD(p.str_expiry)],
+      ['Pengalaman Kerja', esc(p.work_experience)],
+      ['Riwayat Pelatihan &amp; Sertifikasi', esc(p.training_history)],
+      ['Kompetensi / Keahlian', esc(p.competencies)]
+    ])) +
+    sec('D. Informasi Pendaftaran', applicantDl([
+      ['Kode Formasi', esc(p.formation_code)],
+      ['Nama Formasi', esc(p.formation_name)],
+      ['Unit Penempatan', esc(p.placement_unit)],
+      ['Nomor Registrasi', esc(p.registration_number)],
+      ['Informasi Tambahan', esc(p.additional_info)]
+    ]));
+}
+
+async function vProfilPelamar() {
+  renderView('Profil Pelamar', loadingBlock(8));
+  const F = PP;
+  const isSa = S.user.role === 'superadmin';
+  const load = async () => {
+    try {
+      if (!F.filters) {
+        F.filters = await api('GET', '/applicants/options');
+      }
+      const qstr = 'q=' + encodeURIComponent(F.q) +
+        '&profession=' + encodeURIComponent(F.profession) +
+        '&formation=' + encodeURIComponent(F.formation) +
+        '&unit=' + encodeURIComponent(F.unit) +
+        '&page=' + F.page + '&per_page=12';
+      const d = await api('GET', '/applicants?' + qstr);
+
+      const opt = (list, cur, getV, getL) => (list || []).map(x => {
+        const v = getV ? getV(x) : x, l = getL ? getL(x) : x;
+        return '<option value="' + esc(v) + '"' + (cur === v ? ' selected' : '') + '>' + esc(l) + '</option>';
+      }).join('');
+      const fRows = F.filters && F.filters.formations ? F.filters.formations : [];
+
+      renderView('Profil Pelamar',
+        '<div class="page-head"><div><h2>Profil Pelamar</h2>' +
+          '<div class="sub">Biodata lengkap pelamar yang diinput oleh Superadmin' +
+          (isSa ? '. Anda dapat menambah, mengubah, menghapus, dan mengunggah foto pelamar.' : '. Data bersifat read-only dan hanya dapat Anda lihat.') + '</div></div>' +
+          (isSa ? '<div class="page-actions"><button type="button" class="btn btn-primary" id="pp-add">' + icon('plus') + ' Tambah Profil Pelamar</button></div>' : '') +
+        '</div>' +
+        '<div class="filter-bar">' +
+          '<div class="field grow"><label>Cari Nama / NIK / Profesi / Kode Formasi / Unit</label>' +
+            '<input type="text" id="f-q" value="' + esc(F.q) + '" placeholder="Ketik untuk mencari..."></div>' +
+          '<div class="field"><label>Profesi</label><select id="f-prof"><option value="">Semua</option>' +
+            opt(F.filters && F.filters.professions, F.profession) + '</select></div>' +
+          '<div class="field"><label>Formasi</label><select id="f-form"><option value="">Semua</option>' +
+            opt(fRows, F.formation, x => x.code || '', x => (x.code ? x.code + (x.name ? ' - ' + x.name : '') : (x.name || ''))) + '</select></div>' +
+          '<div class="field"><label>Unit Penempatan</label><select id="f-unit"><option value="">Semua</option>' +
+            opt(F.filters && F.filters.units, F.unit) + '</select></div>' +
+          '<div class="field"><button type="button" class="btn btn-outline" id="f-reset" style="margin-top:20px">Reset</button></div>' +
+        '</div>' +
+        (d.data.length
+          ? applicantCards(d.data)
+          : '<div class="card">' + emptyBlock(
+              'Belum ada profil pelamar yang cocok',
+              isSa ? 'Klik "Tambah Profil Pelamar" untuk menginput data, atau sesuaikan pencarian/filter.'
+                   : 'Profil pelamar akan muncul setelah Superadmin menginputkannya, atau sesuaikan pencarian/filter.') + '</div>') +
+        (d.total > d.per_page ? '<div class="card" style="margin-top:14px"><div class="table-foot"><div></div><div id="pager"></div></div></div>' : ''));
+
+      renderPager('pager', d.page, d.per_page, d.total, p => { F.page = p; load(); });
+      document.querySelectorAll('[data-apt]').forEach(c => {
+        c.addEventListener('click', () => openApplicantDetail(c.dataset.apt));
+        c.addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); openApplicantDetail(c.dataset.apt); } });
+      });
+      const qIn = document.getElementById('f-q');
+      if (qIn) qIn.addEventListener('input', debounce(() => { F.q = qIn.value.trim(); F.page = 1; load(); }, 400));
+      const bindSel = (id2, key) => {
+        const el = document.getElementById(id2);
+        if (el) el.addEventListener('change', () => { F[key] = el.value; F.page = 1; load(); });
+      };
+      bindSel('f-prof', 'profession'); bindSel('f-form', 'formation'); bindSel('f-unit', 'unit');
+      const rBtn = document.getElementById('f-reset');
+      if (rBtn) rBtn.addEventListener('click', () => {
+        F.q = ''; F.profession = ''; F.formation = ''; F.unit = ''; F.page = 1; load();
+      });
+      const addBtn = document.getElementById('pp-add');
+      if (addBtn) addBtn.addEventListener('click', () => openApplicantForm(null));
+    } catch (err) {
+      renderView('Profil Pelamar', errorBlock(err.message));
+    }
+  };
+  load();
+}
+
+/* Popup detail profil pelamar (klik kartu). Ditutup dengan tombol Tutup,
+   klik area luar modal, atau tombol Escape. */
+async function openApplicantDetail(id) {
+  openModal({ title: 'Detail Profil Pelamar', body: loadingBlock(6), wide: true });
+  let d;
+  try {
+    d = await api('GET', '/applicants/' + encodeURIComponent(id));
+  } catch (err) {
+    openModal({ title: 'Detail Profil Pelamar', body: errorBlock(err.message), wide: true });
+    return;
+  }
+  const p = d.profile;
+  const isSa = S.user.role === 'superadmin';
+  openModal({
+    title: 'Detail Profil Pelamar',
+    body: applicantDetailHtml(p, p.photo_url),
+    wide: true,
+    footer: (isSa ? '' :
+        '<span class="apt-ro-note" style="margin-right:auto;align-self:center;display:inline-flex;align-items:center;gap:6px;color:var(--muted);font-size:12.5px">' +
+        icon('lock', 13) + ' Mode lihat saja (read-only)</span>') +
+      '<button type="button" class="btn btn-outline" id="apt-close">' + icon('close') + ' Tutup</button>' +
+      (isSa
+        ? '<button type="button" class="btn btn-ghost-danger" id="apt-del">' + icon('trash') + ' Hapus</button>' +
+          '<button type="button" class="btn btn-primary" id="apt-edit">' + icon('edit') + ' Edit Profil</button>'
+        : '')
+  });
+  qs('#apt-close').addEventListener('click', closeModal);
+  if (isSa) {
+    qs('#apt-edit').addEventListener('click', () => openApplicantForm(p.id));
+    qs('#apt-del').addEventListener('click', () => openApplicantDelete(p, () => vProfilPelamar()));
+  }
+}
+
+/* Konfirmasi hapus profil pelamar (khusus Superadmin). */
+function openApplicantDelete(p, after) {
+  askConfirm('Hapus Profil Pelamar',
+    'Profil pelamar "' + applicantFullName(p) + '" beserta fotonya akan dihapus secara permanen. Lanjutkan?',
+    'Ya, Hapus', true).then(async ok => {
+      if (!ok) return;
+      try {
+        await api('DELETE', '/applicants/' + encodeURIComponent(p.id));
+        toast('Profil pelamar berhasil dihapus.', 'success');
+        if (after) after();
+      } catch (err) {
+        toast(err.message, 'error');
+      }
+    });
+}
+
+/* Selektor dengan nilai tersimpan; bila nilai lama tidak ada di daftar
+   opsi, nilai itu ditambahkan di akhir agar tidak hilang saat mengedit. */
+function applicantSelect(id2, label, opts, cur) {
+  const list = opts.slice();
+  if (cur && list.indexOf(cur) === -1) list.push(cur);
+  return '<div class="field"><label>' + label + '</label><select id="' + id2 + '">' +
+    '<option value="">- Pilih -</option>' +
+    list.map(o => '<option value="' + esc(o) + '"' + (cur === o ? ' selected' : '') + '>' + esc(o) + '</option>').join('') +
+    '</select></div>';
+}
+
+/* Form tambah/ubah profil pelamar (khusus Superadmin), dengan unggah foto
+   pasfoto (rasio 4x6 cm / 2:3) dan tombol Pratinjau sebelum disimpan. */
+async function openApplicantForm(id, draft) {
+  const isEdit = !!id;
+  let p = (draft && typeof draft === 'object') ? draft : null;
+  if (!p) {
+    if (isEdit) {
+      openModal({ title: 'Edit Profil Pelamar', body: loadingBlock(6), wide: true });
+      try {
+        const d = await api('GET', '/applicants/' + encodeURIComponent(id));
+        p = d.profile;
+      } catch (err) {
+        openModal({ title: 'Edit Profil Pelamar', body: errorBlock(err.message), wide: true });
+        return;
+      }
+    } else {
+      p = {};
+    }
+  }
+
+  /* Berkas foto yang menunggu diunggah disimpan HANYA di memori runtime
+     (bukan localStorage), pratinjau memakai object URL sementara. */
+  const pending = draft && draft.__pendingFile ? draft.__pendingFile : null;
+  const existingPhoto = (draft && draft.__photoUrl) || p.photo_url || null;
+  const state = { file: pending || null, url: null };
+  if (pending) state.url = URL.createObjectURL(pending);
+  else if (draft && draft.__pendingUrl) state.url = draft.__pendingUrl;
+
+  const basePhoto = () => state.url || existingPhoto || null;
+  const photoBoxHtml = () => basePhoto()
+    ? '<img src="' + esc(basePhoto()) + '" alt="Pratinjau foto pelamar">'
+    : applicantPhotoHtml(null, p.full_name, 'apt-photo');
+
+  const formHtml =
+    '<div class="card" style="box-shadow:none;border:1px solid var(--line);margin:0 0 16px">' +
+      '<div class="card-title">' + icon('camera') + ' Foto Pasfoto (rasio 4 x 6 cm)</div>' +
+      '<div class="photo-pick">' +
+        '<span class="apt-photo photo-pick-preview" id="pf-photo-box">' + photoBoxHtml() + '</span>' +
+        '<div>' +
+          '<input type="file" id="pf-photo-file" accept=".jpg,.jpeg,.png" style="display:none">' +
+          '<button type="button" class="btn btn-outline btn-sm" id="pf-photo-btn">' + icon('camera') + ' ' +
+            (basePhoto() ? 'Ganti Foto' : 'Unggah Foto') + '</button>' +
+          '<div class="form-hint">JPG/JPEG/PNG, maksimal 2 MB. Disarankan pasfoto 4x6 cm (rasio 2:3). ' +
+            'Foto tampil memenuhi bingkai tanpa distorsi (object-fit cover).</div>' +
+          '<div id="pf-photo-err" class="form-alert hidden" style="margin-top:8px"></div>' +
+        '</div>' +
+      '</div>' +
+    '</div>' +
+    '<div class="apt-sec"><div class="apt-sec-title">A. Identitas &amp; Biodata</div><div class="form-grid">' +
+      '<div class="field full"><label>Nama Lengkap <span class="req">*</span></label><input type="text" id="pf-name" maxlength="150" value="' + esc(p.full_name || '') + '"></div>' +
+      '<div class="field"><label>Gelar Akademik/Profesi</label><input type="text" id="pf-title" maxlength="100" placeholder="Contoh: S.Kep, Dr." value="' + esc(p.academic_title || '') + '"></div>' +
+      '<div class="field"><label>NIK</label><input type="text" id="pf-nik" maxlength="16" inputmode="numeric" placeholder="16 digit angka" value="' + esc(p.nik || '') + '"></div>' +
+      '<div class="field"><label>Tempat Lahir</label><input type="text" id="pf-pob" maxlength="100" value="' + esc(p.place_of_birth || '') + '"></div>' +
+      '<div class="field"><label>Tanggal Lahir</label><input type="date" id="pf-dob" value="' + (p.date_of_birth ? dateInput(p.date_of_birth) : '') + '"></div>' +
+      applicantSelect('pf-gender', 'Jenis Kelamin', ['Laki-laki', 'Perempuan'],
+        p.gender === 'L' ? 'Laki-laki' : p.gender === 'P' ? 'Perempuan' : '') +
+      applicantSelect('pf-religion', 'Agama', RELIGION_OPTS, p.religion || '') +
+      applicantSelect('pf-marital', 'Status Perkawinan', MARITAL_OPTS, p.marital_status || '') +
+      '<div class="field full"><label>Alamat Lengkap</label><textarea id="pf-address" maxlength="500">' + esc(p.address || '') + '</textarea></div>' +
+      '<div class="field"><label>Nomor HP/WhatsApp</label><input type="tel" id="pf-phone" maxlength="17" placeholder="08xxxxxxxxxx" value="' + esc(p.phone || '') + '"></div>' +
+      '<div class="field"><label>Email</label><input type="email" id="pf-email" maxlength="150" value="' + esc(p.email || '') + '"></div>' +
+    '</div></div>' +
+    '<div class="apt-sec"><div class="apt-sec-title">B. Pendidikan</div><div class="form-grid">' +
+      applicantSelect('pf-edu', 'Pendidikan Terakhir', EDU_OPTS, p.last_education || '') +
+      '<div class="field"><label>Nama Institusi Pendidikan</label><input type="text" id="pf-inst" maxlength="150" value="' + esc(p.education_institution || '') + '"></div>' +
+      '<div class="field"><label>Program Studi</label><input type="text" id="pf-prodi" maxlength="100" value="' + esc(p.study_program || '') + '"></div>' +
+      '<div class="field"><label>Tahun Lulus</label><input type="number" id="pf-year" min="1960" max="2100" placeholder="Contoh: 2020" value="' + (p.graduation_year === null || p.graduation_year === undefined ? '' : esc(p.graduation_year)) + '"></div>' +
+      '<div class="field"><label>IPK</label><input type="number" id="pf-gpa" min="0" max="4" step="0.01" placeholder="Contoh: 3.45" value="' + (p.gpa === null || p.gpa === undefined ? '' : esc(p.gpa)) + '"></div>' +
+    '</div></div>' +
+    '<div class="apt-sec"><div class="apt-sec-title">C. Informasi Profesi</div><div class="form-grid">' +
+      '<div class="field"><label>Jenis Tenaga Medis/Tenaga Kesehatan</label><input type="text" id="pf-hwt" maxlength="80" placeholder="Contoh: Tenaga Kesehatan" value="' + esc(p.health_worker_type || '') + '"></div>' +
+      '<div class="field"><label>Profesi</label><input type="text" id="pf-prof" maxlength="100" placeholder="Contoh: Perawat, Bidan, Sanitarian" value="' + esc(p.profession || '') + '"></div>' +
+      '<div class="field"><label>Jabatan</label><input type="text" id="pf-pos" maxlength="100" value="' + esc(p.position || '') + '"></div>' +
+      '<div class="field"><label>Nomor STR</label><input type="text" id="pf-str" maxlength="60" value="' + esc(p.str_number || '') + '"></div>' +
+      '<div class="field"><label>Masa Berlaku STR (jika tersedia)</label><input type="date" id="pf-str-exp" value="' + (p.str_expiry ? dateInput(p.str_expiry) : '') + '"></div>' +
+      '<div class="field full"><label>Pengalaman Kerja</label><textarea id="pf-exp" maxlength="2000" placeholder="Riwayat pekerjaan, lama bekerja, tempat kerja...">' + esc(p.work_experience || '') + '</textarea></div>' +
+      '<div class="field full"><label>Riwayat Pelatihan dan Sertifikasi</label><textarea id="pf-training" maxlength="2000" placeholder="Pelatihan/sertifikasi yang pernah diikuti...">' + esc(p.training_history || '') + '</textarea></div>' +
+      '<div class="field full"><label>Kompetensi / Keahlian</label><textarea id="pf-comp" maxlength="2000" placeholder="Keahlian utama...">' + esc(p.competencies || '') + '</textarea></div>' +
+    '</div></div>' +
+    '<div class="apt-sec"><div class="apt-sec-title">D. Informasi Pendaftaran</div><div class="form-grid">' +
+      '<div class="field"><label>Kode Formasi yang Dilamar</label><input type="text" id="pf-fcode" maxlength="40" placeholder="Contoh: F-01" value="' + esc(p.formation_code || '') + '"></div>' +
+      '<div class="field"><label>Nama Formasi yang Dilamar</label><input type="text" id="pf-fname" maxlength="150" value="' + esc(p.formation_name || '') + '"></div>' +
+      '<div class="field"><label>Unit Penempatan yang Dipilih</label><input type="text" id="pf-unit" maxlength="150" value="' + esc(p.placement_unit || '') + '"></div>' +
+      '<div class="field"><label>Nomor Registrasi (jika tersedia)</label><input type="text" id="pf-regno" maxlength="60" value="' + esc(p.registration_number || '') + '"></div>' +
+      '<div class="field full"><label>Informasi Tambahan</label><textarea id="pf-addinfo" maxlength="2000">' + esc(p.additional_info || '') + '</textarea></div>' +
+    '</div></div>';
+
+  openModal({
+    title: isEdit ? 'Edit Profil Pelamar' : 'Tambah Profil Pelamar',
+    body: formHtml,
+    wide: true,
+    footer:
+      '<button type="button" class="btn btn-outline" id="pf-cancel">Batal</button>' +
+      '<button type="button" class="btn btn-outline" id="pf-preview">' + icon('eye') + ' Pratinjau</button>' +
+      '<button type="button" class="btn btn-primary" id="pf-save">' + icon('check') + ' ' + (isEdit ? 'Simpan Perubahan' : 'Simpan Profil') + '</button>'
+  });
+
+  const selVal = id2 => { const el = document.getElementById(id2); return el ? el.value : ''; };
+  const genderVal = () => selVal('pf-gender') === 'Laki-laki' ? 'L' : selVal('pf-gender') === 'Perempuan' ? 'P' : '';
+
+  const collect = () => ({
+    full_name: val('pf-name'),
+    academic_title: val('pf-title'),
+    nik: val('pf-nik'),
+    place_of_birth: val('pf-pob'),
+    date_of_birth: val('pf-dob'),
+    gender: genderVal(),
+    religion: selVal('pf-religion'),
+    marital_status: selVal('pf-marital'),
+    address: val('pf-address'),
+    phone: val('pf-phone'),
+    email: val('pf-email'),
+    last_education: selVal('pf-edu'),
+    education_institution: val('pf-inst'),
+    study_program: val('pf-prodi'),
+    graduation_year: val('pf-year'),
+    gpa: val('pf-gpa'),
+    health_worker_type: val('pf-hwt'),
+    profession: val('pf-prof'),
+    position: val('pf-pos'),
+    str_number: val('pf-str'),
+    str_expiry: val('pf-str-exp'),
+    work_experience: val('pf-exp'),
+    training_history: val('pf-training'),
+    competencies: val('pf-comp'),
+    formation_code: val('pf-fcode'),
+    formation_name: val('pf-fname'),
+    placement_unit: val('pf-unit'),
+    registration_number: val('pf-regno'),
+    additional_info: val('pf-addinfo')
+  });
+
+  const draftForRestore = body => Object.assign({}, body, {
+    __pendingFile: state.file,
+    __pendingUrl: state.url,
+    __photoUrl: existingPhoto
+  });
+
+  async function saveApplicant(body) {
+    if (!body.full_name) {
+      toast('Nama lengkap pelamar wajib diisi.', 'warn');
+      const el = document.getElementById('pf-name');
+      if (el) el.focus();
+      return;
+    }
+    const btn = qs('#pf-save2') || qs('#pf-save');
+    if (btn) { btn.disabled = true; btn.textContent = 'Menyimpan...'; }
+    try {
+      let savedId = id;
+      if (isEdit) {
+        await api('PUT', '/applicants/' + encodeURIComponent(id), body);
+      } else {
+        const r = await api('POST', '/applicants', body);
+        savedId = r.profile.id;
+      }
+      if (state.file) {
+        const fd = new FormData();
+        fd.append('photo', state.file);
+        await api('POST', '/applicants/' + encodeURIComponent(savedId) + '/photo', fd);
+      }
+      toast(isEdit ? 'Profil pelamar berhasil diperbarui.' : 'Profil pelamar berhasil ditambahkan.', 'success');
+      closeModal();
+      vProfilPelamar();
+    } catch (err) {
+      toast(err.message, 'error');
+      if (btn) { btn.disabled = false; btn.textContent = isEdit ? 'Simpan Perubahan' : 'Simpan Profil'; }
+    }
+  }
+
+  qs('#pf-cancel').addEventListener('click', closeModal);
+
+  qs('#pf-photo-btn').addEventListener('click', () => qs('#pf-photo-file').click());
+  qs('#pf-photo-file').addEventListener('change', e => {
+    const f = e.target.files[0];
+    const errBox = qs('#pf-photo-err');
+    errBox.classList.add('hidden');
+    if (!f) return;
+    if (!['image/jpeg', 'image/jpg', 'image/png'].includes(f.type)) {
+      errBox.textContent = 'Format foto harus JPG, JPEG, atau PNG.';
+      errBox.classList.remove('hidden'); e.target.value = ''; return;
+    }
+    if (f.size > 2 * 1024 * 1024) {
+      errBox.textContent = 'Ukuran foto maksimal 2 MB.';
+      errBox.classList.remove('hidden'); e.target.value = ''; return;
+    }
+    state.file = f;
+    if (state.url) { try { URL.revokeObjectURL(state.url); } catch (_) { /* abaikan */ } }
+    state.url = URL.createObjectURL(f);
+    qs('#pf-photo-box').innerHTML = '<img src="' + esc(state.url) + '" alt="Pratinjau foto pelamar">';
+    e.target.value = '';
+  });
+
+  /* Pratinjau profil sebelum disimpan: nilai formulir DIAMBIL TERLEBIH
+     DAHULU (sebelum modal diganti), lalu popup pratinjau ditampilkan dengan
+     tata letak yang sama persis dengan popup detail profil. */
+  qs('#pf-preview').addEventListener('click', () => {
+    const body = collect();
+    if (!body.full_name) {
+      toast('Nama lengkap wajib diisi untuk pratinjau.', 'warn');
+      const el = document.getElementById('pf-name');
+      if (el) el.focus();
+      return;
+    }
+    const previewProfile = Object.assign({}, body, {
+      date_of_birth: body.date_of_birth || null,
+      str_expiry: body.str_expiry || null,
+      graduation_year: body.graduation_year ? parseInt(body.graduation_year, 10) : null,
+      gpa: body.gpa ? body.gpa : null,
+      photo_path: null,
+      photo_url: null
+    });
+    const previewUrl = basePhoto();
+    openModal({
+      title: 'Pratinjau Profil Pelamar (belum tersimpan)',
+      body: applicantDetailHtml(previewProfile, previewUrl),
+      wide: true,
+      footer:
+        '<button type="button" class="btn btn-outline" id="pf-back">' + icon('back') + ' Kembali Mengedit</button>' +
+        '<button type="button" class="btn btn-primary" id="pf-save2">' + icon('check') + ' ' + (isEdit ? 'Simpan Perubahan' : 'Simpan Profil') + '</button>'
+    });
+    qs('#pf-back').addEventListener('click', () => openApplicantForm(id, draftForRestore(body)));
+    qs('#pf-save2').addEventListener('click', () => saveApplicant(body));
+  });
+
+  qs('#pf-save').addEventListener('click', () => saveApplicant(collect()));
 }
 
 /* ==========================================================================

@@ -10,8 +10,8 @@ dieksekusi di server database Neon.
 
 | Komponen | Lokasi | Peran |
 |---|---|---|
-| Skema database (20 tabel) | `api/db/schema.sql` | Tabel, relasi, foreign key, index, constraint |
-| Logika backend (75 fungsi) | `api/db/backend.sql` | Autentikasi, sesi, RBAC, CRUD seluruh modul, audit, laporan |
+| Skema database (21 tabel) | `api/db/schema.sql` + `api/db/applicant-profiles.sql` | Tabel, relasi, foreign key, index, constraint |
+| Logika backend (86 fungsi) | `api/db/backend.sql` + `api/db/applicant-profiles.sql` | Autentikasi, sesi, RBAC, CRUD seluruh modul, profil pelamar, audit, laporan |
 | Peran frontend terbatas | fungsi `ts_grant_app_role()` | Role DB `ts_app`: TANPA hak akses tabel, hanya `EXECUTE` fungsi `ts_*` |
 | Alat CLI (owner saja) | `api/db/*.js` + `api/lib/{db,env,security}.js` | `npm run migrate / seed / superadmin / activate / approle` |
 

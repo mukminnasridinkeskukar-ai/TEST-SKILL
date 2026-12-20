@@ -7,7 +7,7 @@ penilaian, koreksi, laporan, audit, avatar, ekspor CSV/XLSX) - lihat bagian bawa
 ## 1. Infrastruktur
 
 - [ ] Neon project aktif; connection string owner terisi di `api/.env` (lokal).
-- [ ] `npm run migrate` selesai: "Skema 20 tabel TEST-SKILL siap" + fungsi ts_* >= 60.
+- [ ] `npm run migrate` selesai: "Skema 21 tabel TEST-SKILL siap (termasuk applicant_profiles)" + fungsi ts_* >= 86.
 - [ ] `npm run approle -- --write` menulis DATABASE_URL `ts_app` ke `assets/js/config.js`.
 - [ ] `assets/js/config.js` TIDAK berisi kredensial owner.
 - [ ] Git push sukses; GitHub Pages aktif (branch `main`, folder root); `.nojekyll` ikut ter-push.
@@ -64,6 +64,8 @@ penilaian, koreksi, laporan, audit, avatar, ekspor CSV/XLSX) - lihat bagian bawa
 - [ ] Peserta tidak bisa: Manajemen Akun, Audit Log, Laporan, CRUD skill/kompetensi,
       endpoint penguji, hasil peserta lain.
 - [ ] Penguji tidak bisa: Manajemen Akun, CRUD master data, laporan, audit.
+- [ ] Peserta tidak bisa melihat/mengakses menu Profil Pelamar (UI, URL langsung, API, blob foto).
+- [ ] Penguji hanya read-only pada Profil Pelamar (tanpa tombol tambah/ubah/hapus; API menolak TS403).
 - [ ] Ekspor laporan/hasil -> Superadmin saja.
 
 ## 7. Responsif & Browser
@@ -85,6 +87,14 @@ penilaian, koreksi, laporan, audit, avatar, ekspor CSV/XLSX) - lihat bagian bawa
 | Laporan | k1-k8, ekspor CSV/XLSX (header PK), audit ekspor | PASS |
 | Avatar | unggah PNG ke file_blobs, hydrasi data URL, hapus blob lama | PASS |
 | Audit | >= 20 kejadian; tanpa kata sandi di log; hash bcrypt | PASS |
+| Profil Pelamar | 34 uji DB: CRUD superadmin; read-only penguji; tolak peserta (TS403) &
+|                sesi palsu (TS401); unggah/ganti foto (sha256 byte-identik); blob lama
+|                terhapus; foto persisten setelah login ulang; pencarian nama/NIK/profesi/
+|                formasi/unit; filter gabungan; pagination; validasi input; audit trail;
+|                tabel applicant_profiles terkunci untuk ts_app | PASS |
+| Profil Pelamar (E2E) | UI 3 peran via browser: kartu + foto asli, popup detail lengkap,
+|                pratinjau sebelum simpan, edit, hapus berkonfirmasi, foto tetap tampil
+|                setelah refresh, desktop/tablet/mobile, tanpa error konsol | PASS |
 
 Menjalankan ulang suite otomatis di komputer (opsional, butuh PostgreSQL lokal):
 lihat skrip di folder pengembangan; alur inti: `fake-neon-proxy.mjs` (proxy /sql)

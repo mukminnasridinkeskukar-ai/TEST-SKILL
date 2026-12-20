@@ -491,3 +491,79 @@ body.print-mode { background: #fff; }
   .login-card { padding: 26px 20px; }
   .logout-btn span { display: none; }
 }
+
+/* ==========================================================================
+   Profil Pelamar (fitur baru) - kartu, foto pasfoto 4x6 cm (2:3), popup detail
+   ========================================================================== */
+.applicant-grid {
+  display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr));
+  gap: 16px; margin-bottom: 4px;
+}
+.applicant-card {
+  background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius);
+  overflow: hidden; cursor: pointer; display: flex; flex-direction: column;
+  box-shadow: var(--shadow-1); transition: box-shadow .15s ease, transform .15s ease, border-color .15s ease;
+}
+.applicant-card:hover, .applicant-card:focus-visible {
+  box-shadow: var(--shadow-2); transform: translateY(-3px); border-color: var(--teal-2);
+  outline: none;
+}
+/* Bingkai pasfoto: rasio 2:3 (4x6 cm), foto asli object-fit cover, wajah
+   tetap terlihat (posisi digeser ke atas), tanpa distorsi. */
+.applicant-photo, .apt-photo {
+  display: block; width: 100%; aspect-ratio: 2 / 3;
+  background: linear-gradient(160deg, #E9F1F8 0%, #DDE8F2 100%);
+  overflow: hidden; position: relative;
+}
+.applicant-photo img, .apt-photo img {
+  width: 100%; height: 100%; object-fit: cover; object-position: center 20%;
+  display: block;
+}
+.applicant-photo.no-img img, .apt-photo.no-img img { display: none; }
+.applicant-photo-empty {
+  width: 100%; height: 100%; display: flex; flex-direction: column;
+  align-items: center; justify-content: center; gap: 8px;
+  color: #9FB1C6;
+}
+.applicant-photo-empty .ph-label { font-size: 11.5px; font-weight: 600; letter-spacing: .3px; }
+.applicant-body { padding: 12px 14px 14px; display: flex; flex-direction: column; gap: 3px; }
+.applicant-name {
+  font-weight: 700; color: var(--navy); font-size: 14.5px; line-height: 1.3;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.applicant-gelar { font-size: 12px; color: var(--teal); font-weight: 700; }
+.applicant-prof, .applicant-formasi, .applicant-unit {
+  display: flex; align-items: center; gap: 6px; font-size: 12.5px; color: var(--text-2);
+  overflow: hidden; white-space: nowrap; text-overflow: ellipsis;
+}
+.applicant-prof svg, .applicant-formasi svg, .applicant-unit svg { flex: 0 0 auto; color: var(--teal); }
+.applicant-open {
+  margin-top: 8px; display: inline-flex; align-items: center; gap: 6px;
+  font-size: 12px; font-weight: 700; color: var(--navy-2);
+  background: var(--blue-soft); border-radius: 8px; padding: 6px 10px; align-self: flex-start;
+}
+
+/* Popup / pratinjau profil lengkap */
+.apt-head { display: flex; gap: 18px; align-items: flex-start; flex-wrap: wrap; margin-bottom: 6px; }
+.apt-head .apt-photo { width: 148px; flex: 0 0 auto; border-radius: 10px; border: 1px solid var(--line); }
+.apt-idbox { flex: 1; min-width: 220px; }
+.apt-name { font-size: 17px; font-weight: 800; color: var(--navy); line-height: 1.3; }
+.apt-sub { color: var(--text-2); font-size: 13.5px; margin-top: 3px; }
+.apt-chips { margin-top: 10px; display: flex; flex-wrap: wrap; gap: 6px; }
+.apt-sec { margin-top: 14px; }
+.apt-sec-title {
+  font-size: 12.5px; font-weight: 800; letter-spacing: .6px; text-transform: uppercase;
+  color: var(--teal); padding-bottom: 6px; border-bottom: 1px solid var(--line); margin-bottom: 10px;
+  display: flex; align-items: center; gap: 7px;
+}
+.apt-sec-title::before {
+  content: ""; width: 8px; height: 8px; border-radius: 2px; background: var(--teal); display: inline-block;
+}
+.apt-ro-note { margin-right: auto; }
+
+/* Form profil pelamar: pemilih foto + seksi form */
+.photo-pick { display: flex; gap: 16px; align-items: flex-start; flex-wrap: wrap; }
+.photo-pick-preview { width: 116px; flex: 0 0 auto; }
+.photo-pick-preview img, .photo-pick-preview { aspect-ratio: 2 / 3; border-radius: 10px; }
+.photo-pick > div:last-child { flex: 1; min-width: 200px; }
+.apt-sec .form-grid { row-gap: 4px; }

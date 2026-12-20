@@ -48,6 +48,9 @@ untuk migrasi dan provisioning akun.
 - Koreksi hanya dimungkinkan setelah Superadmin mengotorisasi (dengan alasan resmi); seluruh
   perubahan tercatat di Audit Log.
 - Tanpa aksi ekspor; hanya mengakses peserta yang ditugaskan.
+- Profil Pelamar (read-only): melihat kartu profil pelamar (foto pasfoto rasio 4x6 cm, nama +
+  gelar, profesi, formasi, unit penempatan), pencarian & filter, dan popup biodata lengkap
+  (identitas, pendidikan, profesi/STR, pendaftaran). Tanpa hak tambah/ubah/hapus.
 
 ### Superadmin
 - Dashboard eksekutif: total peserta/penguji/skill, distribusi kompeten/belum kompeten/perlu uji
@@ -63,6 +66,9 @@ untuk migrasi dan provisioning akun.
 - Laporan & Rekapitulasi: **8 jenis laporan** + ekspor lengkap.
 - Audit Log: seluruh aktivitas penting dengan pelaku, peran, data lama/baru, waktu, IP —
   hanya Superadmin yang dapat mengakses.
+- Profil Pelamar: kelola biodata lengkap pelamar (tambah, ubah, hapus, unggah/ganti foto
+  pasfoto 4x6 cm, pratinjau sebelum simpan, pencarian & filter). Data tersimpan permanen di
+  tabel applicant_profiles; foto di file_blobs dan hanya tampil bagi Penguji/Superadmin.
 
 ---
 
@@ -89,8 +95,9 @@ untuk migrasi dan provisioning akun.
 │   └── README.md             # Dokumentasi arsitektur backend (PL/pgSQL di Neon)
 ├── api/                      # Backend tooling (dijalankan owner di komputer lokal)
 │   ├── db/
-│   │   ├── schema.sql        # Skema 20 tabel (relasi, FK, index, constraint)
-│   │   ├── backend.sql       # 75 fungsi backend ts_* (auth, sesi, RBAC, CRUD, audit)
+│   │   ├── schema.sql        # Skema dasar (relasi, FK, index, constraint)
+│   │   ├── backend.sql       # Fungsi backend ts_* (auth, sesi, RBAC, CRUD, audit)
+│   │   └── applicant-profiles.sql # Fitur Profil Pelamar (tabel + fungsi ts_applicant_*)
 │   │   ├── migrate.js        # npm run migrate (idempotent)
 │   │   ├── seed.js           # npm run seed (3 peran + pengaturan default)
 │   │   ├── create-superadmin.js  # npm run superadmin (buat/reset akun superadmin)
@@ -109,7 +116,7 @@ untuk migrasi dan provisioning akun.
 - **Backend**: PL/pgSQL di Neon PostgreSQL (SECURITY DEFINER, sesi & RBAC di dalam database).
 - **Koneksi**: driver resmi `@neondatabase/serverless` (HTTPS ke endpoint SQL Neon).
 - **Alat CLI**: Node.js 18+, `pg`, `bcryptjs`.
-- **Database**: Neon PostgreSQL — 20 tabel, UUID, foreign key, unique constraint, soft delete,
+- **Database**: Neon PostgreSQL — 21 tabel (termasuk applicant_profiles), UUID, foreign key, unique constraint, soft delete,
   trigger `updated_at`, indeks, ekstensi `pgcrypto`.
 - **Keamanan**: hash bcrypt (`$2a$`) diverifikasi di database, peran DB terbatas `ts_app`
   (tanpa hak tabel, hanya EXECUTE fungsi berpagu peran), validasi ganda, parameterized query
@@ -122,7 +129,7 @@ untuk migrasi dan provisioning akun.
    `DATABASE_URL` owner, lalu dari folder `api/`:
    ```
    npm install
-   npm run migrate        # 20 tabel + 75 fungsi backend (idempotent)
+   npm run migrate        # 21 tabel + seluruh fungsi backend ts_* (idempotent)
    npm run seed           # 3 peran + pengaturan default
    npm run superadmin -- --username superadmin --password 'KataSandiKuat1!'
    npm run activate -- superadmin

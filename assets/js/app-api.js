@@ -140,8 +140,9 @@ TSRouter.prototype.match = function (method, path) {
   return null;
 };
 
-/* --------------------------- Hydrasi avatar -------------------------------- */
+/* --------------------------- Hydrasi avatar & foto pelamar ------------------ */
 const avatarCache = new Map();
+const photoCache = new Map();
 
 async function fetchAvatar(ref) {
   if (avatarCache.has(ref)) return avatarCache.get(ref);
@@ -155,6 +156,23 @@ async function fetchAvatar(ref) {
   avatarCache.set(ref, p);
   const val = await p;
   if (val === null) avatarCache.delete(ref);
+  return val;
+}
+
+/* Foto pelamar dibaca lewat ts_applicant_photo_read (hanya Superadmin &
+   Penguji yang login; akun peserta ditolak di dalam database). */
+async function fetchApplicantPhoto(ref) {
+  if (photoCache.has(ref)) return photoCache.get(ref);
+  const p = (async () => {
+    try {
+      const data = await callFn('ts_applicant_photo_read', ['uuid', 'text'], [tsToken(), ref]);
+      if (!data || !data.data) return null;
+      return 'data:' + (data.mime_type || 'image/jpeg') + ';base64,' + data.data;
+    } catch (_) { return null; }
+  })();
+  photoCache.set(ref, p);
+  const val = await p;
+  if (val === null) photoCache.delete(ref);
   return val;
 }
 
@@ -175,6 +193,16 @@ async function hydrateAvatars(value) {
       else if (/^\/api\/blob\//.test(v)) ref = v.slice('/api/blob/'.length);
       if (ref && UUID_RE.test(ref)) {
         const url = await fetchAvatar(ref);
+        if (url) value[k] = url;
+      }
+      continue;
+    }
+    if (k === 'photo_url' && typeof v === 'string' && v) {
+      let ref = null;
+      if (/^db:/.test(v)) ref = v.slice(3);
+      else if (/^\/api\/applicant-blob\//.test(v)) ref = v.slice('/api/applicant-blob/'.length);
+      if (ref && UUID_RE.test(ref)) {
+        const url = await fetchApplicantPhoto(ref);
         if (url) value[k] = url;
       }
       continue;
@@ -626,6 +654,71 @@ ROUTER.put('/api/settings', async (ctx) => {
   return await callFn('ts_settings_update', ['uuid', 'jsonb', 'text', 'text'],
     [tsToken(), JSON.stringify(ctx.body), null, UA]);
 }, SA);
+
+/* ---- Profil Pelamar (baru: Superadmin kelola, Penguji lihat saja) ----------- */
+ROUTER.get('/api/applicants/options', async () => {
+  return await callFn('ts_applicants_filters', ['uuid'], [tsToken()]);
+}, SAEX);
+
+ROUTER.get('/api/applicants', async (ctx) => {
+  const data = await callFn('ts_applicants_list', ['uuid', 'text', 'text', 'text', 'text', 'int', 'int'],
+    [tsToken(), optText(ctx.query.q), optText(ctx.query.profession), optText(ctx.query.formation),
+     optText(ctx.query.unit), optInt(ctx.query.page, 1), optInt(ctx.query.per_page, 12)]);
+  await hydrateAvatars(data);
+  return data;
+}, SAEX);
+
+ROUTER.get('/api/applicants/:id', async (ctx) => {
+  const data = await callFn('ts_applicant_get', ['uuid', 'uuid'], [tsToken(), optUuid(ctx.params.id)]);
+  await hydrateAvatars(data);
+  return data;
+}, SAEX);
+
+ROUTER.post('/api/applicants', async (ctx) => {
+  return await callFn('ts_applicant_create', ['uuid', 'jsonb', 'text', 'text'],
+    [tsToken(), JSON.stringify(ctx.body), null, UA]);
+}, SA);
+
+ROUTER.put('/api/applicants/:id', async (ctx) => {
+  return await callFn('ts_applicant_update', ['uuid', 'uuid', 'jsonb', 'text', 'text'],
+    [tsToken(), optUuid(ctx.params.id), JSON.stringify(ctx.body), null, UA]);
+}, SA);
+
+ROUTER.delete('/api/applicants/:id', async (ctx) => {
+  return await callFn('ts_applicant_delete', ['uuid', 'uuid', 'text', 'text'],
+    [tsToken(), optUuid(ctx.params.id), null, UA]);
+}, SA);
+
+ROUTER.post('/api/applicants/:id/photo', async (ctx) => {
+  let file = null;
+  if (ctx.formData) {
+    file = ctx.formData.get('photo');
+  }
+  if (!file || !file.arrayBuffer) {
+    throw tsErr('Berkas foto wajib dipilih (kolom "photo").', 'NO_FILE', 400);
+  }
+  const buf = new Uint8Array(await file.arrayBuffer());
+  let binary = '';
+  const CHUNK = 0x8000;
+  for (let i = 0; i < buf.length; i += CHUNK) {
+    binary += String.fromCharCode.apply(null, buf.subarray(i, Math.min(i + CHUNK, buf.length)));
+  }
+  const data = await callFn('ts_applicant_photo_upload',
+    ['uuid', 'uuid', 'text', 'text', 'text', 'text', 'text'],
+    [tsToken(), optUuid(ctx.params.id), file.name || 'foto',
+     file.type || 'image/jpeg', btoa(binary), null, UA]);
+  await hydrateAvatars(data);
+  return data;
+}, SA);
+
+/* Foto pelamar: endpoint blob dengan otorisasi role di dalam database
+   (ts_applicant_photo_read menolak akun peserta dan sesi tanpa hak). */
+ROUTER.get('/api/applicant-blob/:id', async (ctx) => {
+  const ref = ctx.params.id;
+  if (!UUID_RE.test(ref || '')) throw tsErr('ID berkas tidak valid.', 'BAD_ID', 400);
+  const data = await callFn('ts_applicant_photo_read', ['uuid', 'text'], [tsToken(), ref]);
+  return data;
+});
 
 /* ------------------------------ Dispatch ----------------------------------- */
 async function dispatch(method, urlPath, body, formData) {

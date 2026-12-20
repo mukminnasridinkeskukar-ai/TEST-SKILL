@@ -35,18 +35,19 @@ async function main() {
     process.exit(1);
   }
 
-  await runFile('db/schema.sql (20 tabel)', path.join(__dirname, 'schema.sql'));
+  await runFile('db/schema.sql (tabel dasar)', path.join(__dirname, 'schema.sql'));
   await runFile('db/backend.sql (fungsi backend ts_*)', path.join(__dirname, 'backend.sql'));
+  await runFile('db/applicant-profiles.sql (fitur Profil Pelamar)', path.join(__dirname, 'applicant-profiles.sql'));
 
   const row = await q1(
     `SELECT count(*)::int AS c FROM information_schema.tables
      WHERE table_schema='public' AND table_type='BASE TABLE'`
   );
-  const expected = 20;
+  const expected = 21;
   if (row.c < expected) {
     console.warn(`[migrate] PERINGATAN: jumlah tabel ${row.c} kurang dari yang diharapkan (${expected}). Periksa output error di atas.`);
   } else {
-    console.log(`[migrate] Skema ${expected} tabel TEST-SKILL siap.`);
+    console.log(`[migrate] Skema ${expected} tabel TEST-SKILL siap (termasuk applicant_profiles).`);
     const funcs = await q1(
       `SELECT count(*)::int AS c FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
        WHERE n.nspname='public' AND (p.proname LIKE 'ts\\_%' OR p.proname LIKE '\\_ts\\_%')`

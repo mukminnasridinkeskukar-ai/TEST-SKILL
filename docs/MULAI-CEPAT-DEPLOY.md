@@ -27,7 +27,7 @@ Butuh Node.js 18+. Di folder repositori:
 cd api
 cp .env.example .env        # lalu isi DATABASE_URL = connection string OWNER dari Neon
 npm install
-npm run migrate             # membuat 20 tabel + seluruh fungsi backend ts_*
+npm run migrate             # membuat 21 tabel + seluruh fungsi backend ts_*
 npm run seed                # peran + pengaturan sistem
 npm run superadmin -- --username admin --email admin@dinkes.kukar.go.id
 #  -> kata sandi sementara superadmin TAMPIL SEKALI di layar; simpan!
