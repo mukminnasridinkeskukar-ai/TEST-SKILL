@@ -7,7 +7,8 @@ penilaian, koreksi, laporan, audit, avatar, ekspor CSV/XLSX) - lihat bagian bawa
 ## 1. Infrastruktur
 
 - [ ] Neon project aktif; connection string owner terisi di `api/.env` (lokal).
-- [ ] `npm run migrate` selesai: "Skema 21 tabel TEST-SKILL siap (termasuk applicant_profiles)" + fungsi ts_* >= 86.
+- [ ] `npm run migrate` selesai: "Skema 21 tabel TEST-SKILL siap (termasuk applicant_profiles)" + fungsi ts_* >= 86 + seed master data (55 skill, 799 kompetensi, 3995 indikator) terpasang.
+- [ ] `npm run verify:master` melaporkan "semua pemeriksaan LOLOS".
 - [ ] `npm run approle -- --write` menulis DATABASE_URL `ts_app` ke `assets/js/config.js`.
 - [ ] `assets/js/config.js` TIDAK berisi kredensial owner.
 - [ ] Git push sukses; GitHub Pages aktif (branch `main`, folder root); `.nojekyll` ikut ter-push.
@@ -26,9 +27,8 @@ penilaian, koreksi, laporan, audit, avatar, ekspor CSV/XLSX) - lihat bagian bawa
 
 - [ ] Manajemen Akun: buat peserta & penguji (kata sandi sementara tampil sekali);
       username ganda ditolak; reset kata sandi berfungsi; soft delete untuk akun beriwayat.
-- [ ] Master Data Skill: buat skill + 4 komponen (bobot 20/20/40/20, nilai maksimal),
-      peringatan total bobot, edit, hapus (soft bila beriwayat).
-- [ ] Master Kompetensi: kompetensi + indikator; indikator tampil saat penilaian.
+- [ ] Master Data Skill: 55 skill (satu per kategori/area kompetensi, 9 profesi) tampil dengan kategori profesi, total bobot 100%, status Aktif; buat skill baru + komponen, edit, hapus (soft bila beriwayat) tetap berfungsi.
+- [ ] Master Kompetensi: 799 kompetensi (kode APT-01.01 s.d. RAD-07.xx) tampil; setiap kompetensi memiliki 5 indikator standar yang sama (Belum dinilai, Belum kompeten, Perlu pembinaan, Kompeten, Sangat kompeten) dengan urutan 1-5; pencarian kode/nama berfungsi.
 - [ ] Manajemen Ujian: penugasan penguji-peserta (ganda ditolak), jadwal, edit jadwal.
 - [ ] Otorisasi koreksi: wajib alasan >= 10 karakter; penguji dapat memfinalisasi ulang;
       correction_count naik; riwayat koreksi tampil di detail hasil.
@@ -130,3 +130,28 @@ lihat skrip di folder pengembangan; alur inti: `fake-neon-proxy.mjs` (proxy /sql
   pratinjau, kebijakan lewati/perbarui, konfirmasi, laporan, foto ZIP).
 - Validasi SQL: seluruh statement + 6 badan fungsi PL/pgSQL baru lolos parser
   PostgreSQL asli (libpg_query); fungsi Profil Pelamar lama sebagai pembanding.
+
+---
+
+## Checklist Uji Master Data Kompetensi & Skill (Superadmin)
+
+> Dijalankan pada produksi setelah `api/db/seed-master-kompetensi.sql` diterapkan
+> (via `npm run seed:master` atau Neon SQL Editor). Semua butir dari akun Superadmin.
+
+1. [ ] Menu Master Data Skill: total 55 skill aktif (filter pencarian "APT-" menampilkan 6 skill Apoteker; "RAD-" menampilkan 7 skill Radiografer).
+2. [ ] Setiap skill memiliki kategori = nama profesi (Apoteker, Elektromedis, Bidan, Perawat, Dokter, Dokter Gigi, Fisioterapis, Penata Anestesi, Radiografer).
+3. [ ] Setiap skill menampilkan chip "Total Bobot 100%" (hijau) dan jumlah komponen sesuai sumber data (mis. BID-05 = 8 komponen).
+4. [ ] Modal Komponen: bobot terdistribusi rata, nilai maksimal 100, urutan 1..n, total tepat 100.00.
+5. [ ] Menu Master Kompetensi: total 799 kompetensi aktif; pencarian "APT-01.01", "TEM-06.07", "RAD-06.20" menemukan baris dengan nama & deskripsi sesuai berkas MASTER KOMPETENSI.
+6. [ ] Modal Indikator pada SEMUA kompetensi yang diperiksa (acak minimal 10, termasuk data lama seperti "Pemindahan pasien"): selalu 5 indikator sama dengan urutan 1-5 - Belum dinilai, Belum kompeten, Perlu pembinaan, Kompeten, Sangat kompeten - beserta standar masing-masing.
+7. [ ] Tidak ada indikator lama/berbeda tersisa pada kompetensi yang belum memiliki riwayat penilaian.
+8. [ ] Audit Log memuat aksi MASTER_DATA_SEEDED dengan ringkasan jumlah data.
+9. [ ] `npm run verify:master` (DATABASE_URL owner) melaporkan "semua pemeriksaan LOLOS".
+10. [ ] Menjalankan ulang `npm run seed:master` TIDAK menduplikasi data (jumlah tetap 55/799/3995).
+11. [ ] Alur ujian tetap berjalan: penetapan skill baru ke peserta, lembar penilaian menampilkan komponen + 5 indikator per kompetensi, simpan draf & finalisasi sukses.
+
+### Hasil verifikasi pengembangan (lingkungan lokal, PostgreSQL 17)
+- `npm run migrate` dari nol: 21 tabel + 92 fungsi + seed master sukses.
+- `npm run seed:master` dijalankan 2x: idempoten (55 skill, 799 kompetensi, 799 komponen, 3995 indikator - tanpa duplikasi).
+- `npm run verify:master`: semua pemeriksaan LOLOS (bobot 100 semua skill; 5 indikator standar di 799/799 kompetensi; 0 indikator non-standar).
+- E2E browser (frontend asli + proxy SQL lokal): login Superadmin, menu Master Data Skill & Master Kompetensi tampil, modal Indikator identik dengan tampilan acuan (5 indikator, urutan 1-5).
