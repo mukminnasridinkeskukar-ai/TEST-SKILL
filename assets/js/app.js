@@ -419,7 +419,8 @@ const MENUS = {
     { hash: '#/ujian', label: 'Manajemen Ujian', ico: 'calendar', title: 'Manajemen Ujian' },
     { hash: '#/hasil', label: 'Manajemen Hasil', ico: 'award', title: 'Manajemen Hasil Ujian' },
     { hash: '#/laporan', label: 'Laporan & Rekapitulasi', ico: 'report', title: 'Laporan & Rekapitulasi' },
-    { hash: '#/audit', label: 'Audit Log', ico: 'shield', title: 'Audit Log' }
+    { hash: '#/audit', label: 'Audit Log', ico: 'shield', title: 'Audit Log' },
+    { hash: '#/pengaturan', label: 'Pengaturan Sistem', ico: 'gear', title: 'Pengaturan Sistem' }
   ]
 };
 
@@ -441,6 +442,7 @@ const ROUTES = {
   'hasil':              { title: 'Manajemen Hasil Ujian', view: () => vManajemenHasil(), roles: ['superadmin'] },
   'laporan':            { title: 'Laporan & Rekapitulasi', view: type => type ? vLaporanDetail(type) : vLaporan(), roles: ['superadmin'], param: true },
   'audit':              { title: 'Audit Log', view: () => vAuditLog(), roles: ['superadmin'] },
+  'pengaturan':         { title: 'Pengaturan Sistem', view: () => vPengaturan(), roles: ['superadmin'] },
   'profil-pelamar':     { title: 'Profil Pelamar', view: () => vProfilPelamar(), roles: ['superadmin', 'penguji'] }
 };
 
@@ -1201,7 +1203,7 @@ async function vPenilaianEksekusi(psId) {
           '<dt>NIK / NIP</dt><dd>' + esc(d.participant ? d.participant.nik || '-' : '-') + ' / ' + esc(d.participant ? d.participant.employee_no || '-' : '-') + '</dd>' +
           '<dt>Profesi / Unit</dt><dd>' + esc(d.participant ? d.participant.profession || '-' : '-') + ' | ' + esc(d.participant ? d.participant.work_unit || '-' : '-') + '</dd>' +
           '<dt>Skill</dt><dd>' + esc(ps.skill_name) + ' (' + esc(ps.category || '-') + ')</dd>' +
-          '<dt>Standar Kelulusan</dt><dd>' + fmtNum(d.participant_skill ? d.weight_total : '-') + '</dd>' +
+          '<dt>Standar Kelulusan</dt><dd>' + fmtNum(d.participant_skill ? d.participant_skill.passing_standard : '-') + '</dd>' +
           '<dt>Jadwal</dt><dd>' + (d.schedule ? fmtD(d.schedule.scheduled_date) + (d.schedule.scheduled_time ? ' ' + esc(String(d.schedule.scheduled_time).slice(0, 5)) : '') : '-') + '</dd>' +
           '<dt>Status</dt><dd>' + badge(ps.status) + '</dd>' +
         '</dl></div>' +
@@ -3578,6 +3580,56 @@ async function openApplicantPhotoZip() {
   };
 
   step1();
+}
+
+/* ==========================================================================
+   PENGATURAN SISTEM (Superadmin)
+   Menyambungkan backend ts_settings_get / ts_settings_update (sudah tersedia)
+   ke antarmuka. Nilai tersimpan permanen di tabel system_settings (Neon).
+   ========================================================================== */
+
+async function vPengaturan() {
+  renderView('Pengaturan Sistem', loadingBlock(5));
+  try {
+    const d = await api('GET', '/settings');
+    const s = d.settings || {};
+    const ed = d.editable || {};
+    const meta = [
+      { key: 'default_passing_standard', label: 'Standar Kelulusan Default', hint: 'Skor 0-100. Dipakai bila skill tidak menentukan standar sendiri.' },
+      { key: 'avatar_max_mb', label: 'Ukuran Maksimal Avatar/Foto (MB)', hint: 'Angka 1-10 MB per berkas foto.' },
+      { key: 'login_max_attempts', label: 'Maksimal Percobaan Login Gagal', hint: 'Angka 3-20. Setelah batas ini username dikunci sementara.' },
+      { key: 'lockout_minutes', label: 'Durasi Penguncian Login (menit)', hint: 'Angka 5-120 menit.' }
+    ];
+    const fields = meta.map(m =>
+      '<div class="field"><label>' + esc(m.label) + ' <span class="req">*</span></label>' +
+      '<input type="number" id="pg-' + m.key + '" min="' + (ed[m.key] ? ed[m.key].min : 0) + '" max="' + (ed[m.key] ? ed[m.key].max : 100) + '" step="1" value="' + esc(s[m.key] !== undefined ? (typeof s[m.key] === 'object' ? s[m.key].value ?? '' : s[m.key]) : '') + '">' +
+      '<div class="form-hint">' + esc(m.hint) + '</div></div>'
+    ).join('');
+    renderView('Pengaturan Sistem',
+      '<div class="page-head"><div><h2>Pengaturan Sistem</h2>' +
+        '<div class="sub">Konfigurasi global aplikasi. Perubahan langsung tersimpan di database Neon dan tercatat pada Audit Log.</div></div></div>' +
+      '<div class="card"><div class="card-title">' + icon('gear') + ' Konfigurasi Global</div>' +
+        '<div class="form-grid">' + fields + '</div>' +
+        '<div id="pg-error" class="form-alert hidden" style="margin-top:12px"></div>' +
+        '<div style="margin-top:14px"><button type="button" class="btn btn-primary" id="pg-save">' + icon('check') + ' Simpan Pengaturan</button></div>' +
+      '</div>');
+    qs('#pg-save').addEventListener('click', async () => {
+      const errBox = qs('#pg-error');
+      errBox.classList.add('hidden');
+      const body = {};
+      meta.forEach(m => { body[m.key] = val('pg-' + m.key); });
+      try {
+        const r = await api('PUT', '/settings', body);
+        toast('Pengaturan tersimpan.', 'success');
+        vPengaturan();
+      } catch (err) {
+        errBox.textContent = err.message;
+        errBox.classList.remove('hidden');
+      }
+    });
+  } catch (err) {
+    renderView('Pengaturan Sistem', errorBlock(err.message));
+  }
 }
 
 /* ==========================================================================

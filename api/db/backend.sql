@@ -1307,7 +1307,8 @@ BEGIN
     'participant_skill', jsonb_build_object(
       'id', v_ps.id, 'status', v_ps.status, 'assigned_at', v_ps.assigned_at,
       'skill_name', v_ps.skill_name, 'skill_code', v_ps.skill_code, 'category', v_ps.category,
-      'skill_description', v_ps.skill_description),
+      'skill_description', v_ps.skill_description,
+      'passing_standard', v_ps.passing_standard),
     'participant', to_jsonb(v_participant) || jsonb_build_object(
       'avatar_url', CASE WHEN v_participant.avatar_path IS NULL THEN NULL
                          WHEN v_participant.avatar_path LIKE 'http%' THEN v_participant.avatar_path
