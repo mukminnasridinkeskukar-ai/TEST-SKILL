@@ -18,7 +18,7 @@ Platform memakai **Neon PostgreSQL** sebagai database sekaligus backend
 cd api
 cp .env.example .env         # isi DATABASE_URL owner
 npm install
-npm run migrate              # schema.sql (20 tabel) + backend.sql (~60 fungsi ts_*)
+npm run migrate              # schema.sql (20 tabel) + applicant-profiles.sql (total 21 tabel) + fungsi backend ts_*
 npm run seed                 # peran (peserta/penguji/superadmin) + pengaturan sistem
 npm run superadmin -- --username admin --email admin@dinkes.kukar.go.id
 npm run approle -- --write   # peran TERBATAS ts_app + tulis ke assets/js/config.js
@@ -27,10 +27,11 @@ npm run approle -- --write   # peran TERBATAS ts_app + tulis ke assets/js/config
 Output `npm run migrate` yang benar:
 
 ```
-[migrate] db/schema.sql (20 tabel) ... selesai
+[migrate] Menjalankan db/schema.sql (tabel dasar) ...
 [migrate] db/backend.sql (fungsi backend ts_*) ... selesai
-[migrate] Skema 20 tabel TEST-SKILL siap.
-[migrate] Fungsi backend ts_* tersedia: <>=60>.
+[migrate] db/schema.sql (tabel dasar) selesai.
+[migrate] Skema 21 tabel TEST-SKILL siap (termasuk applicant_profiles).
+[migrate] Fungsi backend ts_* tersedia: 92.
 [migrate] Hak akses ts_app: ok
 ```
 
@@ -50,12 +51,12 @@ SELECT * FROM users;          -- ERROR: permission denied for table users
 SELECT ts_login('x','y',null,null); -- OK (fungsi backend berjalan)
 ```
 
-## 4. Tabel Utama (20)
+## 4. Tabel Utama (21)
 
 roles, users, participants, participant_profiles, examiners, skills, competencies,
 competency_indicators, skill_competencies, examiner_assignments, participant_skills,
 exam_schedules, exam_sessions, exam_assessments, assessment_details, exam_results,
-audit_logs, system_settings, file_blobs, **app_sessions**.
+audit_logs, system_settings, file_blobs, **app_sessions**, **applicant_profiles**.
 
 - `app_sessions` menyimpan token sesi aplikasi web (masa berlaku 8 jam).
 - `file_blobs` menyimpan avatar (BYTEA, dibatasi pengaturan `avatar_max_mb`).

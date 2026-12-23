@@ -9,7 +9,7 @@
  *   cd api
  *   cp .env.example .env   (isi DATABASE_URL owner dari Neon Console)
  *   npm install
- *   npm run migrate        <- membuat 20 tabel + seluruh fungsi backend
+ *   npm run migrate        <- membuat 21 tabel + seluruh fungsi backend
  *   npm run approle        <- membuat peran terbatas ts_app untuk frontend
  *   npm run superadmin -- --username admin
  */
