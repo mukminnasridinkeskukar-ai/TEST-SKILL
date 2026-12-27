@@ -107,7 +107,7 @@ BEGIN
   /* ----- A. Identitas ---------------------------------------------------- */
   /* Nama lengkap (wajib) */
   IF btrim(COALESCE(c ->> 'nama_lengkap', '')) = '' THEN
-    errs := errs || 'Nama lengkap belum diisi.';
+    errs := array_append(errs, 'Nama lengkap belum diisi.');
   END IF;
 
   /* Gelar depan + gelar belakang -> satu kolom academic_title (dipisah spasi) */
@@ -117,13 +117,13 @@ BEGIN
   /* NIK: diperlakukan sebagai TEKS; spasi/strip dibuang; wajib 16 digit bila diisi */
   v_nik := regexp_replace(btrim(COALESCE(c ->> 'nik', '')), '[\s\-]', '', 'g');
   IF v_nik <> '' AND v_nik !~ '^\d{16}$' THEN
-    errs := errs || 'NIK tidak valid (harus tepat 16 digit angka).';
+    errs := array_append(errs, 'NIK tidak valid (harus tepat 16 digit angka).');
   END IF;
 
   /* Tanggal lahir */
   d := _ts_import_norm_date(c ->> 'tanggal_lahir');
   IF d ->> 'err' IS NOT NULL THEN
-    errs := errs || 'Tanggal lahir ' || (d ->> 'err') || '.';
+    errs := array_append(errs, 'Tanggal lahir ' || (d ->> 'err') || '.');
   ELSE
     v_dob := d ->> 'val';
   END IF;
@@ -137,19 +137,19 @@ BEGIN
   ELSIF s IN ('p', 'perempuan', 'wanita', 'f') THEN
     v_gender := 'P';
   ELSE
-    errs := errs || 'Jenis kelamin harus L (Laki-laki) atau P (Perempuan).';
+    errs := array_append(errs, 'Jenis kelamin harus L (Laki-laki) atau P (Perempuan).');
   END IF;
 
   /* Nomor HP: teks; spasi/strip/titik/kurung dibuang sebelum divalidasi */
   v_phone := regexp_replace(btrim(COALESCE(c ->> 'nomor_hp', '')), '[\s\-\(\)\.]', '', 'g');
   IF v_phone <> '' AND v_phone !~ '^\+?\d{8,16}$' THEN
-    errs := errs || 'Nomor HP tidak valid (8-16 digit, boleh diawali +).';
+    errs := array_append(errs, 'Nomor HP tidak valid (8-16 digit, boleh diawali +).');
   END IF;
 
   /* Email */
   s := btrim(COALESCE(c ->> 'email', ''));
   IF s <> '' AND s !~ '^[^\s@]+@[^\s@]+\.[^\s@]+$' THEN
-    errs := errs || 'Email tidak valid.';
+    errs := array_append(errs, 'Email tidak valid.');
   END IF;
 
   /* ----- B. Pendidikan --------------------------------------------------- */
@@ -157,9 +157,9 @@ BEGIN
   v_year := regexp_replace(btrim(COALESCE(c ->> 'tahun_lulus', '')), '[\s]', '', 'g');
   IF v_year <> '' THEN
     IF v_year !~ '^\d{4}$' THEN
-      errs := errs || 'Tahun lulus harus 4 digit angka (mis. 2012).';
+      errs := array_append(errs, 'Tahun lulus harus 4 digit angka (mis. 2012).');
     ELSIF v_year::int < 1960 OR v_year::int > 2100 THEN
-      errs := errs || 'Tahun lulus harus di antara 1960 dan 2100.';
+      errs := array_append(errs, 'Tahun lulus harus di antara 1960 dan 2100.');
     END IF;
   END IF;
 
@@ -169,19 +169,19 @@ BEGIN
     s := replace(v_gpa, ',', '.');
     BEGIN
       IF s::numeric < 0 OR s::numeric > 4 THEN
-        errs := errs || 'IPK harus di antara 0 dan 4.';
+        errs := array_append(errs, 'IPK harus di antara 0 dan 4.');
       ELSE
         v_gpa := s;
       END IF;
     EXCEPTION WHEN OTHERS THEN
-      errs := errs || 'IPK harus berupa angka (mis. 3.55).';
+      errs := array_append(errs, 'IPK harus berupa angka (mis. 3.55).');
     END;
   END IF;
 
   /* ----- C. Profesi ------------------------------------------------------- */
   d := _ts_import_norm_date(c ->> 'masa_berlaku_str');
   IF d ->> 'err' IS NOT NULL THEN
-    errs := errs || 'Masa berlaku STR ' || (d ->> 'err') || '.';
+    errs := array_append(errs, 'Masa berlaku STR ' || (d ->> 'err') || '.');
   ELSE
     v_str_exp := d ->> 'val';
   END IF;
@@ -190,10 +190,10 @@ BEGIN
   v_fcode := btrim(COALESCE(c ->> 'kode_formasi', ''));
   v_unit  := btrim(COALESCE(c ->> 'unit_penempatan', ''));
   IF v_fcode <> '' AND NOT (lower(v_fcode) = ANY (SELECT lower(x) FROM unnest(p_known_codes) x)) THEN
-    warns := warns || 'Kode formasi "' || v_fcode || '" belum ada di data formasi yang tersedia (tetap disimpan).';
+    warns := array_append(warns, 'Kode formasi "' || v_fcode || '" belum ada di data formasi yang tersedia (tetap disimpan).');
   END IF;
   IF v_unit <> '' AND NOT (lower(v_unit) = ANY (SELECT lower(x) FROM unnest(p_known_units) x)) THEN
-    warns := warns || 'Unit penempatan "' || v_unit || '" belum ada di data unit yang tersedia (tetap disimpan).';
+    warns := array_append(warns, 'Unit penempatan "' || v_unit || '" belum ada di data unit yang tersedia (tetap disimpan).');
   END IF;
 
   /* ----- Susun kandidat kolom DB (nilai teks mentah hasil trim) ----------- */
@@ -253,12 +253,12 @@ BEGIN
     ))
   LOOP
     IF length(COALESCE(v ->> (r.value ->> 0), '')) > (r.value ->> 1)::int THEN
-      errs := errs || 'Kolom "' || r.key || '" terlalu panjang (maksimal ' || (r.value ->> 1) || ' karakter).';
+      errs := array_append(errs, 'Kolom "' || r.key || '" terlalu panjang (maksimal ' || (r.value ->> 1) || ' karakter).');
     END IF;
   END LOOP;
   /* gelar gabungan depan+belakang maksimal 100 karakter */
   IF length(COALESCE(v_title, '')) > 100 THEN
-    errs := errs || 'Gabungan gelar depan + gelar belakang terlalu panjang (maksimal 100 karakter).';
+    errs := array_append(errs, 'Gabungan gelar depan + gelar belakang terlalu panjang (maksimal 100 karakter).');
   END IF;
 
   /* ----- Normalisasi akhir yang sama dengan input manual ------------------ */

@@ -6,8 +6,15 @@
 const { Pool } = require('pg');
 
 const url = process.env.DATABASE_URL || '';
+const PG_URL_RE = /^postgres(ql)?:\/\//i;
 if (!url) {
   console.error('[db] DATABASE_URL belum diatur. API tidak dapat mengakses database.');
+} else if (!PG_URL_RE.test(url)) {
+  // Tolak nilai bukan-PostgreSQL (mis. "file:/..." warisan proyek lain) agar
+  // alat CLI tidak diam-diam terhubung ke database yang salah.
+  console.error('[db] DATABASE_URL tidak valid: bukan URL PostgreSQL (harus berawalan postgres:// atau postgresql://).');
+  console.error('[db] Periksa file api/.env atau variabel lingkungan shell Anda, lalu jalankan ulang.');
+  process.exit(1);
 }
 const isNeon = /neon\.tech/i.test(url);
 
