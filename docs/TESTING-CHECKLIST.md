@@ -14,6 +14,39 @@ penilaian, koreksi, laporan, audit, avatar, ekspor CSV/XLSX) - lihat bagian bawa
 - [ ] Git push sukses; GitHub Pages aktif (branch `main`, folder root); `.nojekyll` ikut ter-push.
 - [ ] `https://USERNAME.github.io/REPO/` membuka splash lalu login (bukan README/404).
 
+## 1b. Skill Test Pelamar (modul baru - wajib diuji)
+
+- [ ] `npm run migrate` mencantumkan "db/skilltest-applicant-scoring.sql (modul Skill Test Pelamar) selesai"
+      dan jumlah tabel 28 (21 lama + 7 tabel skilltest_*).
+- [ ] Superadmin > Skill Test Pelamar > Instrumen: tambah jenis test + komponen (bobot),
+      total bobot aktif = 100; komponen yang sudah dipakai dinilai tidak dapat dihapus.
+- [ ] Superadmin: "Tugaskan Penguji" - pilih pelamar + jenis test + 3 penguji; penugasan
+      ganda dan penguji ke-4 ditolak (pesan kesalahan jelas).
+- [ ] Superadmin: "Atur Pelaksanaan" - tanggal, jam mulai/selesai, lokasi, ruangan (WITA).
+- [ ] Penguji 1, 2, 3 login di perangkat/atribut berbeda; ketiganya melihat pelamar yang sama
+      di menu Skill Test Pelamar; masing-masing membuka lembar sendiri.
+- [ ] Ketiga penguji menginput nilai secara BERSAMAAN dan menekan Simpan Draf hampir bersamaan:
+      semua berhasil, tidak ada error, tidak ada nilai tertimpa.
+- [ ] Reload halaman pada ketiga penguji: nilai masing-masing tetap tersedia (85/90/80).
+- [ ] Validasi: nilai > maksimum dan nilai negatif ditolak; komponen kosong menolak finalisasi.
+- [ ] Penguji 1 finalisasi -> rekap rata-rata = 85 label Sementara (1/3); status "Sebagian
+      Penguji Selesai".
+- [ ] Penguji 2 finalisasi -> rata-rata = (85+90)/2 = 87,5 Sementara (2/3, pembagi 2 bukan 3).
+- [ ] Penguji 3 finalisasi -> rata-rata = (85+90+80)/3 = 85 label FINAL (3/3); status
+      "Seluruh Penguji Selesai"; hasil akhir Kompeten (standar 75).
+- [ ] Lembar final TERKUNCI; koreksi hanya setelah Superadmin "Izinkan Koreksi" dengan alasan;
+      setelah koreksi, rata-rata terkalkulasi ulang otomatis.
+- [ ] PDF individual: setiap penguji mengunduh PDF sendiri
+      (`SKILLTEST_<NamaPelamar>_<NamaPenguji>.pdf`): identitas A-F lengkap, nilai sama
+      persis dengan database, waktu/tempat pelaksanaan tampil, area tanda tangan basah luas,
+      dokumen dapat dibuka/dicetak di desktop, tablet, dan ponsel.
+- [ ] PDF dari lembar DRAF berwatermark SEMENTARA dan status "DRAF / BELUM DIFINALISASI".
+- [ ] Penguji tidak dapat membuka/mengubah lembar penguji lain (uji langsung lewat URL;
+      ditolak TS403 dari database).
+- [ ] Superadmin dapat melihat seluruh rekap, nilai tiap penguji, mengakses semua PDF,
+      dan mengekspor rekap (CSV/Excel).
+- [ ] Audit Log memuat aksi SKILLTEST_* (penugasan, draf, finalisasi, koreksi, final manual).
+
 ## 2. Autentikasi & Sesi
 
 - [ ] Login salah: pesan "Username atau kata sandi salah."

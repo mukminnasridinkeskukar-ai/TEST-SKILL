@@ -733,6 +733,132 @@ ROUTER.post('/api/applicants/import', async (ctx) => {
     [tsToken(), JSON.stringify(ctx.body || {}), (ctx.query.policy === 'update' ? 'update' : 'skip'), null, UA]);
 }, SA);
 
+/* --------------------------- Skill Test Pelamar ----------------------------- */
+/* Modul penilaian skill test pelamar (seleksi SDM Kesehatan).
+   Satu pelamar dinilai maksimal 3 penguji secara INDEPENDEN; penyimpanan,
+   kalkulasi rata-rata, dan status dihitung di dalam database. */
+ROUTER.get('/api/skilltest/types', async () => {
+  return await callFn('ts_skilltest_types_list', ['uuid'], [tsToken()]);
+}, SAEX);
+
+ROUTER.post('/api/skilltest/types', async (ctx) => {
+  return await callFn('ts_skilltest_type_save', ['uuid', 'jsonb', 'text', 'text'],
+    [tsToken(), JSON.stringify(ctx.body || {}), null, UA]);
+}, SA);
+
+ROUTER.get('/api/skilltest/components', async (ctx) => {
+  return await callFn('ts_skilltest_components_list', ['uuid', 'uuid'],
+    [tsToken(), optUuid(ctx.query.test_type_id)]);
+}, SAEX);
+
+ROUTER.post('/api/skilltest/components', async (ctx) => {
+  return await callFn('ts_skilltest_component_save', ['uuid', 'jsonb', 'text', 'text'],
+    [tsToken(), JSON.stringify(ctx.body || {}), null, UA]);
+}, SA);
+
+ROUTER.delete('/api/skilltest/components/:id', async (ctx) => {
+  return await callFn('ts_skilltest_component_delete', ['uuid', 'uuid', 'text', 'text'],
+    [tsToken(), optUuid(ctx.params.id), null, UA]);
+}, SA);
+
+ROUTER.get('/api/skilltest/rekap', async (ctx) => {
+  const data = await callFn('ts_skilltest_rekap', ['uuid', 'text', 'uuid', 'text', 'int', 'int'],
+    [tsToken(), optText(ctx.query.q), optUuid(ctx.query.test_type_id), optText(ctx.query.status),
+     optInt(ctx.query.page, 1), optInt(ctx.query.per_page, 10)]);
+  await hydrateAvatars(data);
+  return data;
+}, SAEX);
+
+ROUTER.get('/api/skilltest/rekap/export', async (ctx) => {
+  const data = await callFn('ts_skilltest_rekap', ['uuid', 'text', 'uuid', 'text', 'int', 'int'],
+    [tsToken(), optText(ctx.query.q), optUuid(ctx.query.test_type_id), optText(ctx.query.status),
+     1, 5000]);
+  const columns = [
+    { key: 'applicant_name', label: 'Nama Pelamar' },
+    { key: 'registration_number', label: 'No. Registrasi' },
+    { key: 'formation_name', label: 'Formasi' },
+    { key: 'placement_unit', label: 'Unit Penempatan' },
+    { key: 'type_name', label: 'Jenis Skill Test' },
+    { key: 'assigned_count', label: 'Penguji Ditugaskan' },
+    { key: 'finalized_count', label: 'Penguji Finalisasi' },
+    { key: 'examiners_txt', label: 'Nilai Penguji (Nama=Nilai)' },
+    { key: 'total_of_finalized', label: 'Total Nilai Seluruh Penguji' },
+    { key: 'average_score', label: 'Nilai Rata-Rata' },
+    { key: 'average_label', label: 'Status Rata-Rata' },
+    { key: 'status_label', label: 'Status Penilaian' },
+    { key: 'outcome_label', label: 'Hasil Akhir' },
+    { key: 'schedule_txt', label: 'Pelaksanaan (WITA)' }
+  ];
+  const rows = (data.data || []).map(r => ({
+    applicant_name: r.applicant_name,
+    registration_number: r.registration_number || '',
+    formation_name: r.formation_name || '',
+    placement_unit: r.placement_unit || '',
+    type_name: r.type_name,
+    assigned_count: r.assigned_count,
+    finalized_count: r.finalized_count,
+    examiners_txt: (r.examiners || []).map(e => (e.examiner_name || '?') + '=' + (e.total_score === null || e.total_score === undefined ? '-' : e.total_score)).join('; '),
+    total_of_finalized: r.total_of_finalized,
+    average_score: r.average_score === null || r.average_score === undefined ? '-' : r.average_score,
+    average_label: r.average_is_final ? 'FINAL' : (r.average_score === null ? '-' : 'SEMENTARA'),
+    status_label: (SKILLTEST_STATUS_LABEL[r.status] || r.status),
+    outcome_label: r.final_outcome === 'kompeten' ? 'KOMPETEN' : r.final_outcome === 'belum_kompeten' ? 'BELUM KOMPETEN' : '',
+    schedule_txt: r.schedule ? (r.schedule.scheduled_date || '') + ' ' + (r.schedule.start_time || '') + (r.schedule.location ? ' | ' + r.schedule.location : '') : '-'
+  }));
+  return { __export: true, columns, rows, title: 'Rekapitulasi Skill Test Pelamar' };
+}, SA);
+
+ROUTER.get('/api/skilltest/my-assignments', async (ctx) => {
+  const data = await callFn('ts_skilltest_my_assignments', ['uuid', 'text', 'int', 'int'],
+    [tsToken(), optText(ctx.query.q), optInt(ctx.query.page, 1), optInt(ctx.query.per_page, 10)]);
+  await hydrateAvatars(data);
+  return data;
+}, EX);
+
+ROUTER.get('/api/skilltest/sheet', async (ctx) => {
+  const data = await callFn('ts_skilltest_sheet_get', ['uuid', 'uuid'],
+    [tsToken(), optUuid(ctx.query.assignment_id)]);
+  await hydrateAvatars(data);
+  return data;
+}, SAEX);
+
+/* Simpan lembar penguji: body.finalize = true berarti finalisasi (atomik di DB). */
+ROUTER.put('/api/skilltest/sheet/:assignment_id', async (ctx) => {
+  const finalize = !!(ctx.body && ctx.body.finalize);
+  return await callFn('ts_skilltest_sheet_save', ['uuid', 'uuid', 'jsonb', 'boolean', 'text', 'text'],
+    [tsToken(), optUuid(ctx.params.assignment_id), JSON.stringify(ctx.body || {}), finalize, null, UA]);
+}, EX);
+
+ROUTER.post('/api/skilltest/schedules', async (ctx) => {
+  return await callFn('ts_skilltest_schedule_save', ['uuid', 'jsonb', 'text', 'text'],
+    [tsToken(), JSON.stringify(ctx.body || {}), null, UA]);
+}, SA);
+
+ROUTER.post('/api/skilltest/assignments', async (ctx) => {
+  return await callFn('ts_skilltest_assign_create', ['uuid', 'jsonb', 'text', 'text'],
+    [tsToken(), JSON.stringify(ctx.body || {}), null, UA]);
+}, SA);
+
+ROUTER.delete('/api/skilltest/assignments/:id', async (ctx) => {
+  return await callFn('ts_skilltest_assign_delete', ['uuid', 'uuid', 'text', 'text'],
+    [tsToken(), optUuid(ctx.params.id), null, UA]);
+}, SA);
+
+ROUTER.post('/api/skilltest/scores/:id/authorize-correction', async (ctx) => {
+  return await callFn('ts_skilltest_correction_authorize', ['uuid', 'uuid', 'jsonb', 'text', 'text'],
+    [tsToken(), optUuid(ctx.params.id), JSON.stringify(ctx.body || {}), null, UA]);
+}, SA);
+
+ROUTER.post('/api/skilltest/force-final', async (ctx) => {
+  return await callFn('ts_skilltest_force_final', ['uuid', 'jsonb', 'text', 'text'],
+    [tsToken(), JSON.stringify(ctx.body || {}), null, UA]);
+}, SA);
+
+ROUTER.get('/api/skilltest/pdf-data', async (ctx) => {
+  return await callFn('ts_skilltest_pdf_data', ['uuid', 'uuid'],
+    [tsToken(), optUuid(ctx.query.assignment_id)]);
+}, SAEX);
+
 /* ------------------------------ Dispatch ----------------------------------- */
 async function dispatch(method, urlPath, body, formData) {
   const u = new URL(urlPath, 'https://internal');

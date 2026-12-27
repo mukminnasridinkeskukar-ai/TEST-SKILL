@@ -72,6 +72,47 @@ untuk migrasi dan provisioning akun.
 
 ---
 
+## Fitur Skill Test Pelamar (Seleksi SDM Kesehatan) - BARU
+
+Modul penilaian **Skill Test pelamar** untuk seleksi Tenaga Medis dan Tenaga Kesehatan
+Kabupaten Kutai Kartanegara (menu "Skill Test Pelamar" untuk Penguji & Superadmin):
+
+- **Satu pelamar dinilai maksimal 3 penguji** per jenis/kategori test (trigger database
+  menolak penguji ke-4; constraint UNIQUE menolak penugasan ganda).
+- **Lembar penilaian TERPISAH per penguji** (`skilltest_scores`, unik per kombinasi
+  pelamar + jenis test + penguji): input penguji tidak pernah menimpa penguji lain.
+- **Penyimpanan aman konkurensi**: lembar dikunci `SELECT ... FOR UPDATE`, item nilai
+  unik per komponen, dan rekap dihitung ulang secara atomik - teruji 3 penguji
+  menyimpan secara bersamaan (5 ronde + 18 penyimpanan paralel) tanpa konflik.
+- **Kalkulasi otomatis**: total tiap penguji = SUM(Nilai/Maks x Bobot); nilai
+  rata-rata pelamar = Total Nilai Seluruh Penguji yang FINALISASI / **Jumlah Penguji
+  yang Telah Finalisasi** (bukan jumlah penugasan). Draf tidak ikut dihitung.
+  Contoh: (85+90)/2 = 87,5 saat baru 2 penguji finalisasi; 255/3 = 85 saat 3 penguji.
+- **Status**: Belum Dinilai -> Sedang Dinilai -> Sebagian Penguji Selesai ->
+  Seluruh Penguji Selesai; label **FINAL/Sementara** pada rata-rata; hasil akhir
+  (Kompeten/Belum Kompeten) dihitung saat final. Superadmin dapat menetapkan
+  **FINAL manual** dengan alasan (tercatat di Audit Log) sesuai ketentuan panitia.
+- **Pelaksanaan resmi WITA (Asia/Makassar)**: tanggal, jam mulai/selesai, lokasi,
+  ruangan dikelola Superadmin dan otomatis tampil di lembar penguji, rekap, dan PDF.
+- **Laporan PDF individual per penguji** (Berita Acara / Lembar Hasil Penilaian
+  Skill Test, A4): kop instansi + identitas pelamar (A), pelaksanaan (B), penguji (C),
+  rincian komponen dan nilai (D), kesimpulan (E), area tanda tangan basah (F).
+  Draf dicetak berwatermark **SEMENTARA**. Nama file otomatis:
+  `SKILLTEST_<NamaPelamar>_<NamaPenguji>.pdf`. Seluruh isi diambil langsung dari
+  database (tanpa data diketik ulang); dapat diunduh dan dicetak di semua perangkat.
+- **Hak akses diterapkan di backend (di dalam database)**: penguji hanya dapat
+  membuka/mengubah lembar miliknya sendiri; Superadmin melihat semua, mengelola
+  penugasan/pelaksanaan/instrumen, mengotorisasi koreksi dengan alasan, dan
+  mengekspor rekapitulasi (CSV/Excel).
+- **Instrumen penilaian** per jenis test (komponen + indikator + bobot + nilai
+  maksimal; total bobot aktif harus 100) dikelola Superadmin. Komponen yang sudah
+  dipakai dalam penilaian dikunci untuk menjaga integritas nilai tersimpan.
+
+Migrasi modul: `api/db/skilltest-applicant-scoring.sql` (idempoten, dijalankan oleh
+`npm run migrate`; menambah 7 tabel `skilltest_*` + 18 fungsi backend `ts_skilltest_*`).
+
+---
+
 ## Struktur Proyek
 
 ```

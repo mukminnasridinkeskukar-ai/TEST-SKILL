@@ -405,6 +405,7 @@ const MENUS = {
     { hash: '#/dashboard', label: 'Dashboard', ico: 'dashboard', title: 'Dashboard Penguji' },
     { hash: '#/peserta-uji', label: 'Peserta Uji', ico: 'users', title: 'Peserta Uji' },
     { hash: '#/profil-pelamar', label: 'Profil Pelamar', ico: 'user', title: 'Profil Pelamar' },
+    { hash: '#/skilltest', label: 'Skill Test Pelamar', ico: 'clipboard', title: 'Penilaian Skill Test Pelamar' },
     { hash: '#/penetapan', label: 'Penetapan Skill', ico: 'clipboard', title: 'Penetapan Skill & Jadwal' },
     { hash: '#/kompetensi', label: 'Daftar Kompetensi', ico: 'book', title: 'Daftar Kompetensi' },
     { hash: '#/penilaian', label: 'Penilaian', ico: 'edit', title: 'Pelaksanaan Penilaian' },
@@ -414,6 +415,7 @@ const MENUS = {
     { hash: '#/dashboard', label: 'Dashboard', ico: 'dashboard', title: 'Dashboard Eksekutif' },
     { hash: '#/akun', label: 'Manajemen Akun', ico: 'users', title: 'Manajemen Akun' },
     { hash: '#/profil-pelamar', label: 'Profil Pelamar', ico: 'user', title: 'Profil Pelamar' },
+    { hash: '#/skilltest-sa', label: 'Skill Test Pelamar', ico: 'award', title: 'Skill Test Pelamar (Seleksi)' },
     { hash: '#/master-skill', label: 'Master Data Skill', ico: 'list', title: 'Master Data Skill' },
     { hash: '#/master-kompetensi', label: 'Master Kompetensi', ico: 'book', title: 'Master Data Kompetensi' },
     { hash: '#/ujian', label: 'Manajemen Ujian', ico: 'calendar', title: 'Manajemen Ujian' },
@@ -441,7 +443,10 @@ const ROUTES = {
   'hasil':              { title: 'Manajemen Hasil Ujian', view: () => vManajemenHasil(), roles: ['superadmin'] },
   'laporan':            { title: 'Laporan & Rekapitulasi', view: type => type ? vLaporanDetail(type) : vLaporan(), roles: ['superadmin'], param: true },
   'audit':              { title: 'Audit Log', view: () => vAuditLog(), roles: ['superadmin'] },
-  'profil-pelamar':     { title: 'Profil Pelamar', view: () => vProfilPelamar(), roles: ['superadmin', 'penguji'] }
+  'profil-pelamar':     { title: 'Profil Pelamar', view: () => vProfilPelamar(), roles: ['superadmin', 'penguji'] },
+  'skilltest':          { title: 'Skill Test Pelamar', view: () => vSkilltestPenguji(), roles: ['penguji'] },
+  'skilltest-lembar':   { title: 'Lembar Penilaian Skill Test', view: id => vSkilltestSheet(id), roles: ['penguji'], param: true },
+  'skilltest-sa':       { title: 'Skill Test Pelamar (Seleksi)', view: () => vSkilltestSA(), roles: ['superadmin'] }
 };
 
 function buildShell() {
@@ -515,7 +520,9 @@ function renderRoute() {
   document.querySelectorAll('.nav-item').forEach(a => {
     const h = a.dataset.hash || '';
     const key = h.replace(/^#\//, '');
-    a.classList.toggle('active', key === seg[0] || (key === 'peserta-uji' && seg[0] === 'peserta-uji-detail'));
+    const highlightExtra = (key === 'peserta-uji' && seg[0] === 'peserta-uji-detail') ||
+    (key === 'skilltest' && seg[0] === 'skilltest-lembar');
+  a.classList.toggle('active', key === seg[0] || highlightExtra);
   });
   try {
     def.view(param);
@@ -3616,3 +3623,821 @@ async function boot() {
 }
 
 document.addEventListener('DOMContentLoaded', boot);
+/* ==========================================================================
+   MODUL SKILL TEST PELAMAR (Seleksi Tenaga Medis & Tenaga Kesehatan)
+   --------------------------------------------------------------------------
+   Satu pelamar dinilai oleh maksimal 3 penguji secara INDEPENDEN.
+   Nilai tersimpan permanen di database (Neon PostgreSQL) - tidak memakai
+   localStorage. Kalkulasi rata-rata dilakukan di dalam database: pembagi =
+   jumlah penguji yang telah FINALISASI. Zona waktu pelaksanaan WITA
+   (Asia/Makassar). Laporan PDF individual per penguji dibuat dari data
+   tersimpan (assets/js/pdf-skilltest.js).
+   ========================================================================== */
+const SKILLTEST_STATUS_META = {
+  belum_dinilai:    { label: 'Belum Dinilai',             cls: 'badge-gray' },
+  sedang_dinilai:   { label: 'Sedang Dinilai',            cls: 'badge-blue' },
+  sebagian_selesai: { label: 'Sebagian Penguji Selesai',  cls: 'badge-amber' },
+  seluruh_selesai:  { label: 'Seluruh Penguji Selesai',   cls: 'badge-green' }
+};
+const SKILLTEST_STATUS_LABEL = {
+  belum_dinilai: 'Belum Dinilai', sedang_dinilai: 'Sedang Dinilai',
+  sebagian_selesai: 'Sebagian Penguji Selesai', seluruh_selesai: 'Seluruh Penguji Selesai'
+};
+const ST_HARI = ['Minggu', 'Senin', 'Selasa', 'Rabu', 'Kamis', 'Jumat', 'Sabtu'];
+const ST_BULAN = ['Januari', 'Februari', 'Maret', 'April', 'Mei', 'Juni', 'Juli',
+  'Agustus', 'September', 'Oktober', 'November', 'Desember'];
+
+function stBadge(status) {
+  const m = SKILLTEST_STATUS_META[status] || { label: status || '-', cls: 'badge-gray' };
+  return '<span class="badge ' + m.cls + '">' + esc(m.label) + '</span>';
+}
+function stFinalBadge(isFinal) {
+  return isFinal
+    ? '<span class="badge badge-green">FINAL</span>'
+    : '<span class="badge badge-amber">Sementara</span>';
+}
+function stDayDateID(dateStr) {
+  if (!dateStr) return '-';
+  const m = String(dateStr).match(/^(\d{4})-(\d{2})-(\d{2})/);
+  if (!m) return String(dateStr);
+  const d = new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]));
+  return ST_HARI[d.getDay()] + ', ' + d.getDate() + ' ' + ST_BULAN[d.getMonth()] + ' ' + d.getFullYear();
+}
+function stTime5(t) { return t ? String(t).slice(0, 5) : '-'; }
+function stScheduleText(sc) {
+  if (!sc || !sc.scheduled_date) return '<span style="color:var(--muted)">Belum diatur</span>';
+  return esc(stDayDateID(sc.scheduled_date)) + ' | ' + esc(stTime5(sc.start_time)) + ' - ' +
+    esc(stTime5(sc.end_time)) + ' WITA' + (sc.location ? ' | ' + esc(sc.location) : '') +
+    (sc.room ? ' | Ruang: ' + esc(sc.room) : '');
+}
+
+/* Unduh PDF individual penguji (dari data tersimpan di database). */
+async function skilltestPdfDownload(assignmentId, btn) {
+  const old = btn ? btn.innerHTML : null;
+  if (btn) { btn.disabled = true; btn.innerHTML = 'Menyiapkan...'; }
+  try {
+    if (!window.TS_SKILLTEST_PDF || !window.jspdf) {
+      throw new Error('Pustaka PDF belum termuat. Muat ulang halaman lalu coba lagi.');
+    }
+    const data = await api('GET', '/skilltest/pdf-data?assignment_id=' + encodeURIComponent(assignmentId));
+    if (!data.items || !data.items.length) {
+      throw new Error('Belum ada nilai komponen tersimpan untuk dicetak.');
+    }
+    const filename = await window.TS_SKILLTEST_PDF.download(data);
+    toast('PDF "' + filename + '" berhasil dibuat dan diunduh.', 'success');
+  } catch (err) {
+    toast(err.message, 'error');
+  } finally {
+    if (btn) { btn.disabled = false; btn.innerHTML = old; }
+  }
+}
+/* Pratinjau PDF pada tab baru (untuk dilihat/cetak tanpa menyimpan berkas). */
+async function skilltestPdfPreview(assignmentId, btn) {
+  const old = btn ? btn.innerHTML : null;
+  if (btn) { btn.disabled = true; btn.innerHTML = '...'; }
+  try {
+    if (!window.TS_SKILLTEST_PDF || !window.jspdf) {
+      throw new Error('Pustaka PDF belum termuat. Muat ulang halaman lalu coba lagi.');
+    }
+    const data = await api('GET', '/skilltest/pdf-data?assignment_id=' + encodeURIComponent(assignmentId));
+    if (!data.items || !data.items.length) {
+      throw new Error('Belum ada nilai komponen tersimpan untuk dicetak.');
+    }
+    await window.TS_SKILLTEST_PDF.preview(data);
+    toast('Pratinjau PDF dibuka pada tab baru.', 'info');
+  } catch (err) {
+    toast(err.message, 'error');
+  } finally {
+    if (btn) { btn.disabled = false; btn.innerHTML = old; }
+  }
+}
+
+/* ==========================================================================
+   PENGUJI - Daftar penugasan skill test pelamar
+   ========================================================================== */
+const STP = { q: '', page: 1 };
+async function vSkilltestPenguji() {
+  const F = STP;
+  const load = async () => {
+    renderView('Skill Test Pelamar', loadingBlock(6));
+    try {
+      const d = await api('GET', '/skilltest/my-assignments?q=' + encodeURIComponent(F.q) + '&page=' + F.page + '&per_page=10');
+      const rows = d.data.map(r => {
+        const sheetLabel = r.is_finalized ? '<span class="badge badge-green">Final</span>'
+          : (r.item_count > 0 ? '<span class="badge badge-blue">Draf (' + r.item_count + ' komponen terisi)</span>'
+            : '<span class="badge badge-gray">Belum Dinilai</span>');
+        const peers = (r.peers || []).map(p =>
+          esc(p.examiner_name) + ' = ' + (p.is_finalized ? '<b>' + fmtNum(p.total_score) + '</b> (final)' : 'belum final')
+        ).join('<br>');
+        return '<tr>' +
+          '<td><b>' + esc(r.applicant_name) + '</b>' + (r.academic_title ? '<br><span style="font-size:11.5px;color:var(--muted)">' + esc(r.academic_title) + '</span>' : '') +
+          '<br><span style="font-size:11.5px;color:var(--muted)">Reg. ' + esc(r.registration_number || '-') + '</span>' +
+          '<br><span style="font-size:11.5px;color:var(--muted)">' + esc(r.formation_name || '-') + ' | ' + esc(r.placement_unit || '-') + '</span></td>' +
+          '<td>' + esc(r.type_name) + '<br><span style="font-size:11.5px;color:var(--muted)">Penguji ' + esc(r.examiner_no || '-') + '/maks 3</span></td>' +
+          '<td style="font-size:12px">' + stScheduleText(r.schedule) + '</td>' +
+          '<td>' + sheetLabel + '<br><span style="font-size:12px;font-weight:700;color:var(--navy)">' + (r.total_score === null || r.total_score === undefined ? '-' : fmtNum(r.total_score)) + '</span>' +
+          (r.correction_authorized ? '<br><span class="badge badge-amber">Koreksi diizinkan</span>' : '') + '</td>' +
+          '<td style="font-size:11.5px">' + (peers || '-') +
+          '<br><span style="color:var(--muted)">Rata-rata: <b>' + (r.average_score === null || r.average_score === undefined ? '-' : fmtNum(r.average_score)) + '</b> ' +
+          (r.average_score === null || r.average_score === undefined ? '' : (r.average_is_final ? '(FINAL)' : '(Sementara)')) + '</span></td>' +
+          '<td><div style="display:flex;gap:6px;flex-wrap:wrap">' +
+            '<button type="button" class="btn btn-primary btn-sm" data-open="' + r.assignment_id + '">' + icon('edit') + ' Buka Lembar</button>' +
+            (r.item_count > 0 ? '<button type="button" class="btn btn-outline btn-sm" data-pdf="' + r.assignment_id + '">' + icon('download') + ' PDF</button>' : '') +
+          '</div></td>' +
+        '</tr>';
+      }).join('');
+      renderView('Skill Test Pelamar',
+        '<div class="page-head"><div><h2>Skill Test Pelamar</h2>' +
+        '<div class="sub">Penugasan penilaian skill test pelamar yang menjadi tanggung jawab Anda. ' +
+        'Nilai tersimpan permanen di database; penguji lain tidak dapat mengubah lembar Anda.</div></div>' +
+        '<div class="page-actions"><span class="chip ok">Zona waktu pelaksanaan: WITA</span></div></div>' +
+        '<div class="filter-bar">' +
+          '<div class="field grow"><label>Cari Pelamar</label><input type="text" id="st-q" value="' + esc(F.q) + '" placeholder="Nama / no. registrasi / formasi / jenis test"></div>' +
+        '</div>' +
+        '<div class="card">' +
+          (d.data.length
+            ? '<div class="table-wrap"><table class="data"><thead><tr>' +
+              '<th>Pelamar</th><th>Jenis Test</th><th>Pelaksanaan (WITA)</th><th>Lembar Anda</th><th>Penguji Lain</th><th>Aksi</th>' +
+              '</tr></thead><tbody>' + rows + '</tbody></table></div>'
+            : emptyBlock('Belum ada penugasan', 'Superadmin akan menugaskan pelamar skill test kepada Anda melalui modul Skill Test Pelamar.')) +
+          '<div class="table-foot"><div></div><div id="st-pager"></div></div>' +
+        '</div>');
+      renderPager('st-pager', d.page, d.per_page, d.total, p => { F.page = p; load(); });
+      document.querySelectorAll('button[data-open]').forEach(b => b.addEventListener('click', () => { location.hash = '#/skilltest-lembar/' + b.dataset.open; }));
+      document.querySelectorAll('button[data-pdf]').forEach(b => b.addEventListener('click', () => skilltestPdfDownload(b.dataset.pdf, b)));
+      const qIn = document.getElementById('st-q');
+      if (qIn) qIn.addEventListener('input', debounce(() => { F.q = qIn.value.trim(); F.page = 1; load(); }, 400));
+    } catch (err) {
+      renderView('Skill Test Pelamar', errorBlock(err.message));
+    }
+  };
+  load();
+}
+
+/* ==========================================================================
+   PENGUJI - Lembar Penilaian Skill Test (input, simpan, finalisasi, PDF)
+   ========================================================================== */
+let STS = { data: null, dirty: false };
+
+async function vSkilltestSheet(assignmentId) {
+  STS = { data: null, dirty: false };
+  renderView('Lembar Penilaian Skill Test', loadingBlock(8));
+  try {
+    const d = await api('GET', '/skilltest/sheet?assignment_id=' + encodeURIComponent(assignmentId));
+    STS.data = d;
+    const ap = d.applicant || {};
+    const tt = d.test_type || {};
+    const sh = d.sheet || null;
+    const res = d.result || null;
+    const locked = !!(sh && sh.is_finalized && !sh.correction_authorized);
+    const correcting = !!(sh && sh.is_finalized && sh.correction_authorized);
+    const editable = d.is_owner && !locked && d.components.length > 0 && Number(d.weight_total) === 100;
+
+    const compRows = d.components.map((c, i) => {
+      const det = (d.items || []).find(x => x.component_id === c.component_id);
+      return '<div class="comp-row">' +
+        '<div class="head"><span class="name">' + (i + 1) + '. ' + esc(c.name) + '</span>' +
+        '<span class="meta">Bobot ' + fmtNum(c.weight) + '% | Maks ' + fmtNum(c.max_score) + '</span></div>' +
+        (c.indicator ? '<div style="font-size:12.5px;color:var(--text-2);margin-bottom:6px"><b>Indikator:</b> ' + esc(c.indicator) + '</div>' : '') +
+        '<div class="score-inline">' +
+          '<label style="font-size:12.5px;color:var(--text-2)">Nilai:</label>' +
+          '<input type="number" class="st-score" id="stc-' + i + '" data-ci="' + c.component_id + '" ' +
+            'min="0" max="' + c.max_score + '" step="0.01" value="' + (det ? det.score : '') + '"' + (editable ? '' : ' disabled') + '>' +
+          '<span class="max">/ ' + fmtNum(c.max_score) + '</span>' +
+        '</div>' +
+        '<div class="field" style="margin:8px 0 0"><label style="font-size:12.5px">Keterangan Komponen</label>' +
+          '<input type="text" class="st-note" id="stn-' + i + '" data-ci="' + c.component_id + '" maxlength="500" value="' + esc(det ? det.notes || '' : '') + '"' + (editable ? '' : ' disabled') + '></div>' +
+      '</div>';
+    }).join('');
+
+    const banner = !d.is_owner
+      ? '<div class="banner info">' + icon('eye') + '<div><b>Mode lihat saja (Superadmin).</b> Lembar ini milik penguji; perubahan hanya dapat dilakukan penguji bersangkutan.</div></div>'
+      : locked
+        ? '<div class="banner danger">' + icon('lock') + '<div><b>Penilaian Anda sudah DIFINALISASI dan TERKUNCI.</b> Perubahan memerlukan otorisasi koreksi dari Superadmin beserta alasan resmi.</div></div>'
+        : correcting
+          ? '<div class="banner warn">' + icon('unlock') + '<div><b>Mode Koreksi Aktif.</b> Superadmin mengotorisasi koreksi dengan alasan: "' + esc(sh.correction_reason || '-') + '". Ubah nilai lalu finalisasi ulang. Seluruh perubahan tercatat pada Audit Log.</div></div>'
+          : (Number(d.weight_total) !== 100
+            ? '<div class="banner warn">' + icon('alert') + '<div><b>Total bobot komponen jenis test ini ' + fmtNum(d.weight_total) + '% (harus tepat 100%).</b> Minta Superadmin memperbaiki instrumen sebelum nilai dapat disimpan.</div></div>'
+            : (sh
+              ? '<div class="banner info">' + icon('info') + '<div>Lembar penilaian Anda terpisah dari penguji lain. Isi nilai tiap komponen, lalu Simpan Draf atau Finalisasi. Penyimpanan aman meskipun penguji lain menginput secara bersamaan.</div></div>'
+              : '<div class="banner info">' + icon('play') + '<div>Lembar penilaian siap diisi.</div></div>'));
+
+    const savedInfo = sh
+      ? (sh.is_finalized
+        ? '<span class="badge badge-green">FINAL - terkunci</span> Difinalisasi: ' + (sh.finalized_at ? fmtDT(sh.finalized_at) + ' WITA' : '-')
+        : (sh.last_saved_at
+          ? '<span class="badge badge-blue">Draf tersimpan</span> Terakhir disimpan: ' + fmtDT(sh.last_saved_at) + ' WITA'
+          : '<span class="badge badge-gray">Belum pernah disimpan</span>'))
+      : '<span class="badge badge-gray">Belum pernah disimpan</span>';
+
+    const resultInfo = res
+      ? '<div class="card"><div class="card-title">' + icon('chart') + ' Rekap Nilai Pelamar Ini (otomatis dari database)</div>' +
+        '<dl class="dl">' +
+        '<dt>Rata-rata penguji finalisasi</dt><dd><b style="font-size:18px;color:var(--navy)">' +
+          (res.average_score === null || res.average_score === undefined ? '-' : fmtNum(res.average_score)) + '</b> ' + stFinalBadge(res.average_is_final) + '</dd>' +
+        '<dt>Penguji finalisasi / ditugaskan</dt><dd>' + res.finalized_count + ' / ' + res.assigned_count + '</dd>' +
+        '<dt>Status penilaian</dt><dd>' + stBadge(res.status) + '</dd>' +
+        (res.average_is_final && res.final_outcome
+          ? '<dt>Hasil akhir</dt><dd>' + badge(res.final_outcome === 'kompeten' ? 'kompeten' : 'belum_kompeten') + ' (standar ' + fmtNum(res.passing_standard) + ')</dd>'
+          : '<dt>Standar kelulusan</dt><dd>' + fmtNum(res.passing_standard) + '</dd>') +
+        '</dl></div>'
+      : '';
+
+    const totalNow = (d.items || []).reduce((s, x) => s + (Number(x.score) / Number(x.max_score)) * Number(x.weight), 0);
+
+    renderView('Lembar Penilaian Skill Test',
+      '<div class="page-head"><div style="display:flex;align-items:center;gap:10px">' +
+        '<a class="btn btn-outline btn-sm" href="#/skilltest">' + icon('back') + ' Kembali</a>' +
+        '<div><h2>Lembar Penilaian Skill Test</h2><div class="sub">' + esc(tt.name) + ' - ' + esc(ap.full_name || '') + ' (Reg. ' + esc(ap.registration_number || '-') + ')</div></div></div>' +
+        '<div class="page-actions">' +
+          '<span class="chip ' + (Number(d.weight_total) === 100 ? 'ok' : 'bad') + '">Total bobot: ' + fmtNum(d.weight_total) + '%</span>' +
+          ((d.items || []).length ? '<button type="button" class="btn btn-outline btn-sm" id="st-pdf-prev">' + icon('printer') + ' Pratinjau PDF</button>' +
+          '<button type="button" class="btn btn-teal btn-sm" id="st-pdf-dl">' + icon('download') + ' Unduh PDF</button>' : '') +
+        '</div></div>' +
+
+      '<div class="card"><div style="display:flex;gap:16px;align-items:flex-start;flex-wrap:wrap">' +
+        avatarHtml(ap.photo_url, ap.full_name, 'lg') +
+        '<div style="flex:1;min-width:260px"><dl class="dl">' +
+          '<dt>Nama Pelamar</dt><dd>' + esc(ap.full_name || '-') + (ap.academic_title ? ', ' + esc(ap.academic_title) : '') + '</dd>' +
+          '<dt>No. Registrasi</dt><dd>' + esc(ap.registration_number || '-') + '</dd>' +
+          '<dt>Formasi/Jabatan</dt><dd>' + esc(ap.formation_name || '-') + ' (' + esc(ap.formation_code || '-') + ')</dd>' +
+          '<dt>Unit Penempatan</dt><dd>' + esc(ap.placement_unit || '-') + '</dd>' +
+          '<dt>Profesi</dt><dd>' + esc(ap.profession || '-') + '</dd>' +
+        '</dl></div>' +
+        '<div><dl class="dl">' +
+          '<dt>Pelaksanaan (WITA)</dt><dd>' + stScheduleText(d.schedule) + '</dd>' +
+          '<dt>Jenis/Kategori Test</dt><dd>' + esc(tt.name || '-') + '</dd>' +
+          '<dt>Standar Kelulusan</dt><dd>' + fmtNum(tt.passing_standard) + '</dd>' +
+          '<dt>Penguji</dt><dd><b>' + esc(S.user.full_name) + '</b> (Penguji ' + esc((d.peers || []).findIndex(p => p.examiner_name === S.user.full_name) + 1 || '-') + ' dari maks 3)</dd>' +
+          '<dt>Status lembar</dt><dd>' + savedInfo + '</dd>' +
+        '</dl></div>' +
+        '<div>' + (editable
+          ? '<div style="text-align:center"><div style="font-size:12px;color:var(--muted)">Total Sementara Anda</div>' +
+            '<div style="font-size:28px;font-weight:800;color:var(--navy)" id="st-live-total">' + fmtNum(totalNow) + '</div></div>'
+          : '<span class="badge badge-gray">Lembar tidak dapat diubah</span>') + '</div>' +
+      '</div></div>' +
+
+      banner +
+
+      (d.components.length === 0
+        ? '<div class="card">' + emptyBlock('Instrumen belum memiliki komponen penilaian', 'Minta Superadmin menambahkan komponen pada modul Skill Test Pelamar > Instrumen.') + '</div>'
+        : '<div class="card"><div class="card-title">' + icon('clipboard') + ' Komponen Penilaian (Instrumen ' + esc(tt.name) + ')</div>' + compRows + '</div>' +
+
+          '<div class="card"><div class="card-title">' + icon('edit') + ' Kesimpulan Penilaian / Catatan Penguji</div>' +
+            '<div class="field"><textarea id="st-notes" maxlength="2000" placeholder="Kesimpulan hasil penilaian, kekuatan/kelemahan pelamar, catatan penting lain." ' +
+              (editable ? '' : ' disabled') + '>' + esc(sh ? sh.notes || '' : '') + '</textarea></div>' +
+            '<div id="st-error" class="form-alert hidden" style="margin-top:10px"></div>' +
+            (editable
+              ? '<div style="display:flex;gap:10px;flex-wrap:wrap;margin-top:6px;align-items:center">' +
+                '<button type="button" class="btn btn-outline" id="st-save">' + icon('download') + ' Simpan Draf</button>' +
+                '<button type="button" class="btn btn-teal" id="st-finalize">' + icon('checkCircle') + (correcting ? ' Finalisasi Ulang (Koreksi)' : ' Finalisasi Penilaian') + '</button>' +
+                '<span id="st-saving" class="chip" style="display:none">Menyimpan...</span>' +
+                '<span id="st-saved-at" style="font-size:12px;color:var(--muted)">' + (sh && sh.last_saved_at ? 'Terakhir disimpan ' + fmtDT(sh.last_saved_at) + ' WITA' : 'Belum tersimpan') + '</span>' +
+                '</div>'
+              : '') +
+          '</div>' +
+          resultInfo));
+
+    document.querySelectorAll('button[data-open]').forEach(() => {});
+    const prevBtn = document.getElementById('st-pdf-prev');
+    if (prevBtn) prevBtn.addEventListener('click', () => skilltestPdfPreview(assignmentId, prevBtn));
+    const dlBtn = document.getElementById('st-pdf-dl');
+    if (dlBtn) dlBtn.addEventListener('click', () => skilltestPdfDownload(assignmentId, dlBtn));
+    if (!editable) return;
+
+    const readForm = () => {
+      const items = [];
+      document.querySelectorAll('.st-score').forEach(inp => {
+        if (inp.value === '') return;
+        items.push({
+          component_id: inp.dataset.ci,
+          score: Number(inp.value),
+          notes: (document.querySelector('.st-note[data-ci="' + inp.dataset.ci + '"]') || {}).value || null
+        });
+      });
+      return { items, notes: val('st-notes') || null };
+    };
+
+    const updateLive = () => {
+      let total = 0;
+      STS.data.components.forEach((c, i) => {
+        const inp = document.getElementById('stc-' + i);
+        if (!inp || inp.value === '') return;
+        total += (Number(inp.value) / Number(c.max_score)) * Number(c.weight);
+      });
+      const lt = document.getElementById('st-live-total');
+      if (lt) lt.textContent = fmtNum(total);
+      STS.dirty = true;
+    };
+    document.querySelectorAll('.st-score').forEach(inp => inp.addEventListener('input', updateLive));
+    document.querySelectorAll('.st-note').forEach(inp => inp.addEventListener('input', () => { STS.dirty = true; }));
+    const notesEl = document.getElementById('st-notes');
+    if (notesEl) notesEl.addEventListener('input', () => { STS.dirty = true; });
+
+    const errBox = document.getElementById('st-error');
+    const savingChip = document.getElementById('st-saving');
+    const savedAt = document.getElementById('st-saved-at');
+
+    const doSave = async (finalize) => {
+      errBox.classList.add('hidden');
+      const body = readForm();
+      const compCount = STS.data.components.length;
+      if (body.items.length < compCount) {
+        errBox.textContent = 'Semua komponen wajib bernilai (' + body.items.length + ' dari ' + compCount + ' komponen terisi).';
+        errBox.classList.remove('hidden');
+        return;
+      }
+      const total = body.items.reduce((s, x, idx) => {
+        const c = STS.data.components.find(cc => cc.component_id === x.component_id);
+        return s + (Number(x.score) / Number(c.max_score)) * Number(c.weight);
+      }, 0);
+      if (finalize) {
+        const okgo = await askConfirm('Finalisasi Penilaian Skill Test',
+          'Total nilai Anda: ' + fmtNum(total) + '. Setelah difinalisasi, lembar Anda TERKUNCI dan ikut dihitung dalam nilai rata-rata pelamar ' +
+          '(saat ini ' + (STS.data.result ? STS.data.result.finalized_count : 0) + ' dari ' + (STS.data.result ? STS.data.result.assigned_count : 0) + ' penguji finalisasi). ' +
+          'Perubahan selanjutnya memerlukan otorisasi koreksi Superadmin. Lanjutkan?',
+          'Ya, Finalisasi');
+        if (!okgo) return;
+      }
+      savingChip.style.display = '';
+      document.getElementById('st-save').disabled = true;
+      document.getElementById('st-finalize').disabled = true;
+      try {
+        const r = await api('PUT', '/skilltest/sheet/' + assignmentId, Object.assign({}, body, { finalize }));
+        STS.dirty = false;
+        toast(finalize
+          ? 'Penilaian DIFINALISASI. Total nilai Anda ' + fmtNum(r.total_score) + '. Rata-rata pelamar ' + (r.average_score === null ? '-' : fmtNum(r.average_score)) + (r.average_is_final ? ' (FINAL).' : ' (sementara, ' + r.finalized_count + '/' + r.assigned_count + ' penguji finalisasi).')
+          : 'Draf penilaian tersimpan permanen di database. Total sementara ' + fmtNum(r.total_score) + '.', 'success');
+        if (savedAt) savedAt.textContent = 'Terakhir disimpan ' + new Date().toLocaleString('id-ID', { timeZone: 'Asia/Makassar', day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' }) + ' WITA';
+        vSkilltestSheet(assignmentId);
+      } catch (err) {
+        errBox.textContent = err.message + ' Data yang belum berhasil disimpan TIDAK dianggap tersimpan - silakan coba lagi.';
+        errBox.classList.remove('hidden');
+      } finally {
+        savingChip.style.display = 'none';
+        document.getElementById('st-save').disabled = false;
+        document.getElementById('st-finalize').disabled = false;
+      }
+    };
+    document.getElementById('st-save').addEventListener('click', () => doSave(false));
+    document.getElementById('st-finalize').addEventListener('click', () => doSave(true));
+
+    window.addEventListener('beforeunload', stBeforeUnload);
+  } catch (err) {
+    renderView('Lembar Penilaian Skill Test', errorBlock(err.message));
+  }
+}
+function stBeforeUnload(e) {
+  if (STS && STS.dirty) { e.preventDefault(); e.returnValue = ''; }
+}
+window.removeEventListener('hashchange', stCleanupRoute);
+function stCleanupRoute() { window.removeEventListener('beforeunload', stBeforeUnload); }
+window.addEventListener('hashchange', stCleanupRoute);
+
+/* ==========================================================================
+   SUPERADMIN - Modul Skill Test Pelamar (rekap, penugasan, pelaksanaan,
+   instrumen, koreksi, final manual, PDF seluruh penguji)
+   ========================================================================== */
+const SKSA = { tab: 'rekap', q: '', type: '', status: '', page: 1 };
+
+async function vSkilltestSA() {
+  renderView('Skill Test Pelamar (Seleksi)', loadingBlock(6));
+  try {
+    const types = (await api('GET', '/skilltest/types')).data || [];
+    renderView('Skill Test Pelamar (Seleksi)',
+      '<div class="page-head"><div><h2>Skill Test Pelamar (Seleksi)</h2>' +
+      '<div class="sub">Rekapitulasi penilaian pelamar oleh maksimal 3 penguji per jenis test, pengelolaan penugasan, pelaksanaan (WITA), instrumen, dan laporan PDF individual.</div></div>' +
+      '<div class="page-actions"><button type="button" class="btn btn-primary" id="sksa-assign">' + icon('plus') + ' Tugaskan Penguji</button>' +
+      '<button type="button" class="btn btn-outline" id="sksa-schedule">' + icon('calendar') + ' Atur Pelaksanaan</button></div></div>' +
+      '<div class="tabs">' +
+        '<button type="button" id="tab-rekap" class="' + (SKSA.tab === 'rekap' ? 'active' : '') + '">Rekapitulasi Hasil</button>' +
+        '<button type="button" id="tab-instrumen" class="' + (SKSA.tab === 'instrumen' ? 'active' : '') + '">Instrumen Penilaian</button>' +
+      '</div>' +
+      '<div id="sksa-body">' + loadingBlock(5) + '</div>');
+    qs('#tab-rekap').addEventListener('click', () => { SKSA.tab = 'rekap'; vSkilltestSA(); });
+    qs('#tab-instrumen').addEventListener('click', () => { SKSA.tab = 'instrumen'; vSkilltestSA(); });
+    qs('#sksa-assign').addEventListener('click', () => openSkilltestAssignModal(types));
+    qs('#sksa-schedule').addEventListener('click', async () => {
+      const t2 = (await api('GET', '/skilltest/types')).data || [];
+      openSkilltestScheduleModal(t2, null, null);
+    });
+    if (SKSA.tab === 'rekap') await skilltestSARekap(types);
+    else await skilltestSAInstrumen(types);
+  } catch (err) {
+    renderView('Skill Test Pelamar (Seleksi)', errorBlock(err.message));
+  }
+}
+
+async function skilltestSARekap(types) {
+  const body = qs('#sksa-body');
+  const load = async () => {
+    try {
+      const d = await api('GET', '/skilltest/rekap?q=' + encodeURIComponent(SKSA.q) + '&test_type_id=' + encodeURIComponent(SKSA.type) + '&status=' + encodeURIComponent(SKSA.status) + '&page=' + SKSA.page + '&per_page=10');
+      const rows = d.data.map(r => {
+        const exCells = (r.examiners || []).map(e =>
+          '<div style="font-size:12px;margin-bottom:3px"><b>' + esc(e.examiner_name) + '</b> = <b style="color:var(--navy)">' +
+          (e.total_score === null || e.total_score === undefined ? 'belum ada nilai' : fmtNum(e.total_score)) + '</b> ' +
+          (e.is_finalized ? '<span class="badge badge-green">Final</span>' : (e.item_count > 0 ? '<span class="badge badge-blue">Draf</span>' : '<span class="badge badge-gray">Belum</span>')) +
+          '</div>').join('') || '<span style="color:var(--muted)">-</span>';
+        return '<tr>' +
+          '<td><b>' + esc(r.applicant_name) + '</b><br><span style="font-size:11.5px;color:var(--muted)">Reg. ' + esc(r.registration_number || '-') + '</span>' +
+          '<br><span style="font-size:11.5px;color:var(--muted)">' + esc(r.formation_name || '-') + ' | ' + esc(r.placement_unit || '-') + '</span></td>' +
+          '<td>' + esc(r.type_name) + '<br><span style="font-size:11.5px;color:var(--muted)">Standar ' + fmtNum(r.passing_standard) + '</span></td>' +
+          '<td>' + exCells + '</td>' +
+          '<td class="num">' + r.finalized_count + ' / ' + r.assigned_count + '</td>' +
+          '<td class="num"><b>' + fmtNum(r.total_of_finalized === 0 && r.finalized_count === 0 ? null : r.total_of_finalized) + '</b></td>' +
+          '<td class="num"><b style="font-size:15px;color:var(--navy)">' + (r.average_score === null || r.average_score === undefined ? '-' : fmtNum(r.average_score)) + '</b><br>' + stFinalBadge(r.average_is_final) + '</td>' +
+          '<td>' + stBadge(r.status) + (r.force_finalized ? '<br><span class="badge badge-amber">Final manual</span>' : '') + '</td>' +
+          '<td><div style="display:flex;gap:6px;flex-wrap:wrap">' +
+            '<button type="button" class="btn btn-outline btn-sm" data-detail="' + r.result_id + '" data-rid="' + r.applicant_id + '" data-tid="' + r.test_type_id + '">' + icon('eye') + ' Kelola</button>' +
+          '</div></td>' +
+        '</tr>';
+      }).join('');
+      body.innerHTML =
+        '<div class="filter-bar">' +
+          '<div class="field grow"><label>Cari</label><input type="text" id="sksa-q" value="' + esc(SKSA.q) + '" placeholder="Nama / reg / formasi / unit"></div>' +
+          '<div class="field"><label>Jenis Test</label><select id="sksa-type"><option value="">Semua</option>' +
+            types.map(t => '<option value="' + t.id + '"' + (SKSA.type === t.id ? ' selected' : '') + '>' + esc(t.name) + '</option>').join('') + '</select></div>' +
+          '<div class="field"><label>Status</label><select id="sksa-status"><option value="">Semua</option>' +
+            Object.keys(SKILLTEST_STATUS_META).map(s => '<option value="' + s + '"' + (SKSA.status === s ? ' selected' : '') + '>' + SKILLTEST_STATUS_META[s].label + '</option>').join('') + '</select></div>' +
+          '<div class="field"><label>&nbsp;</label><button type="button" class="btn btn-outline btn-sm" id="sksa-export">' + icon('download') + ' Ekspor Excel/CSV</button></div>' +
+        '</div>' +
+        '<div class="card">' +
+          (d.data.length
+            ? '<div class="table-wrap"><table class="data"><thead><tr><th>Pelamar</th><th>Jenis Test</th><th>Nilai Penguji</th><th class="num">Finalisasi</th><th class="num">Total</th><th class="num">Rata-Rata</th><th>Status</th><th>Aksi</th></tr></thead><tbody>' + rows + '</tbody></table></div>'
+            : emptyBlock('Belum ada penugasan skill test pelamar', 'Gunakan tombol "Tugaskan Penguji" untuk memulai.')) +
+          '<div class="table-foot"><div></div><div id="sksa-pager"></div></div>' +
+        '</div>';
+      renderPager('sksa-pager', d.page, d.per_page, d.total, p => { SKSA.page = p; load(); });
+      qs('#sksa-q').addEventListener('input', debounce(() => { SKSA.q = qs('#sksa-q').value.trim(); SKSA.page = 1; load(); }, 400));
+      qs('#sksa-type').addEventListener('change', () => { SKSA.type = qs('#sksa-type').value; SKSA.page = 1; load(); });
+      qs('#sksa-status').addEventListener('change', () => { SKSA.status = qs('#sksa-status').value; SKSA.page = 1; load(); });
+      qs('#sksa-export').addEventListener('click', () => downloadFile('/api/skilltest/rekap/export?q=' + encodeURIComponent(SKSA.q) + '&test_type_id=' + encodeURIComponent(SKSA.type) + '&status=' + encodeURIComponent(SKSA.status), 'rekap-skilltest-pelamar'));
+      body.querySelectorAll('button[data-detail]').forEach(b => b.addEventListener('click', () =>
+        openSkilltestRowModal({ applicant_id: b.dataset.rid, test_type_id: b.dataset.tid }, types)));
+    } catch (err) {
+      body.innerHTML = errorBlock(err.message);
+    }
+  };
+  await load();
+}
+
+/* Modal kelola satu baris rekap: nilai per penguji, PDF, koreksi, final manual. */
+async function openSkilltestRowModal(key, types) {
+  openModal({ title: 'Kelola Penilaian Pelamar', body: loadingBlock(4), wide: true });
+  const load = async () => {
+    try {
+      const d = await api('GET', '/skilltest/rekap?per_page=5000');
+      const row = (d.data || []).find(r => r.applicant_id === key.applicant_id && r.test_type_id === key.test_type_id);
+      if (!row) { qs('#modal-body').innerHTML = errorBlock('Data rekap tidak ditemukan.'); return; }
+      const tName = (types.find(t => t.id === key.test_type_id) || {}).name || '';
+      const exRows = (row.examiners || []).map((e, i) =>
+        '<tr>' +
+          '<td><b>Penguji ' + (i + 1) + '</b></td>' +
+          '<td>' + esc(e.examiner_name) + '</td>' +
+          '<td>' + (e.is_finalized ? '<span class="badge badge-green">Final</span>' : (e.item_count > 0 ? '<span class="badge badge-blue">Draf</span>' : '<span class="badge badge-gray">Belum dinilai</span>')) +
+            (e.correction_authorized ? ' <span class="badge badge-amber">Koreksi diizinkan</span>' : '') + '</td>' +
+          '<td class="num"><b>' + (e.total_score === null || e.total_score === undefined ? '-' : fmtNum(e.total_score)) + '</b></td>' +
+          '<td><div style="display:flex;gap:6px;flex-wrap:wrap">' +
+            (e.item_count > 0 ? '<button type="button" class="btn btn-outline btn-sm" data-pdf="' + e.assignment_id + '">' + icon('download') + ' PDF</button>' +
+            '<button type="button" class="btn btn-outline btn-sm" data-pdfprev="' + e.assignment_id + '">' + icon('printer') + ' Pratinjau</button>' : '') +
+            (e.is_finalized && !e.correction_authorized ? '<button type="button" class="btn btn-outline btn-sm" data-authorize="' + e.score_id + '">' + icon('unlock') + ' Izinkan Koreksi</button>' : '') +
+            (e.item_count === 0 && !e.is_finalized ? '<button type="button" class="btn btn-danger btn-sm" data-unassign="' + e.assignment_id + '">' + icon('trash') + ' Hapus Penugasan</button>' : '') +
+          '</div></td>' +
+        '</tr>').join('');
+      qs('#modal-body').innerHTML =
+        '<dl class="dl">' +
+          '<dt>Pelamar</dt><dd><b>' + esc(row.applicant_name) + '</b> (Reg. ' + esc(row.registration_number || '-') + ')</dd>' +
+          '<dt>Formasi / Unit</dt><dd>' + esc(row.formation_name || '-') + ' | ' + esc(row.placement_unit || '-') + '</dd>' +
+          '<dt>Jenis Test</dt><dd>' + esc(tName) + '</dd>' +
+          '<dt>Pelaksanaan (WITA)</dt><dd>' + stScheduleText(row.schedule) + '</dd>' +
+          '<dt>Rata-rata</dt><dd><b style="font-size:17px;color:var(--navy)">' + (row.average_score === null || row.average_score === undefined ? '-' : fmtNum(row.average_score)) + '</b> ' + stFinalBadge(row.average_is_final) +
+            ' &nbsp; Status: ' + stBadge(row.status) + '</dd>' +
+        '</dl>' +
+        '<div class="table-wrap"><table class="data"><thead><tr><th>No.</th><th>Penguji</th><th>Status</th><th class="num">Total</th><th>Aksi</th></tr></thead><tbody>' + exRows + '</tbody></table></div>' +
+        '<div id="skrow-msg" class="form-alert hidden" style="margin-top:8px"></div>' +
+        '<div style="display:flex;gap:8px;margin-top:12px;flex-wrap:wrap">' +
+          '<button type="button" class="btn btn-outline btn-sm" id="skrow-sched">' + icon('calendar') + ' Ubah Pelaksanaan</button>' +
+          '<button type="button" class="btn btn-outline btn-sm" id="skrow-add-ex">' + icon('plus') + ' Tambah Penguji</button>' +
+          (row.average_is_final
+            ? '<button type="button" class="btn btn-danger btn-sm" id="skrow-unforce">' + icon('unlock') + ' Batalkan FINAL Manual</button>'
+            : '<button type="button" class="btn btn-danger btn-sm" id="skrow-force">' + icon('lock') + ' Tetapkan FINAL Manual</button>') +
+        '</div>' +
+        '<div class="form-hint">Nilai rata-rata dihitung otomatis: total nilai penguji yang telah finalisasi dibagi jumlah penguji yang telah finalisasi. Status final tercapai saat seluruh penguji yang ditugaskan telah finalisasi, atau melalui penetapan FINAL manual Superadmin dengan alasan (tercatat di Audit Log).</div>';
+      const msg = qs('#skrow-msg');
+      const showErr = (e) => { msg.textContent = e.message || String(e); msg.classList.remove('hidden'); };
+      qs('#modal-body').querySelectorAll('button[data-pdf]').forEach(b => b.addEventListener('click', () => skilltestPdfDownload(b.dataset.pdf, b)));
+      qs('#modal-body').querySelectorAll('button[data-pdfprev]').forEach(b => b.addEventListener('click', () => skilltestPdfPreview(b.dataset.pdfprev, b)));
+      qs('#modal-body').querySelectorAll('button[data-authorize]').forEach(b => b.addEventListener('click', async () => {
+        const reason = prompt('Alasan resmi otorisasi koreksi (wajib):');
+        if (reason === null) return;
+        try {
+          await api('POST', '/skilltest/scores/' + b.dataset.authorize + '/authorize-correction', { reason });
+          toast('Koreksi diotorisasi. Penguji dapat mengubah dan memfinalisasi ulang nilainya.', 'success');
+          load();
+        } catch (e) { showErr(e); }
+      }));
+      qs('#modal-body').querySelectorAll('button[data-unassign]').forEach(b => b.addEventListener('click', async () => {
+        const okg = await askConfirm('Hapus Penugasan', 'Hapus penugasan penguji ini? Hanya penugasan tanpa nilai yang dapat dihapus.', 'Ya, Hapus', true);
+        if (!okg) return;
+        try {
+          await api('DELETE', '/skilltest/assignments/' + b.dataset.unassign);
+          toast('Penugasan dihapus.', 'success');
+          load();
+        } catch (e) { showErr(e); }
+      }));
+      qs('#skrow-sched').addEventListener('click', () => {
+        const t2 = (types || []);
+        openSkilltestScheduleModal(t2, { applicant_id: key.applicant_id, test_type_id: key.test_type_id }, row.schedule);
+      });
+      qs('#skrow-add-ex').addEventListener('click', () => openSkilltestAssignModal(types, { applicant_id: key.applicant_id, test_type_id: key.test_type_id, replace: true }));
+      const forceBtn = qs('#skrow-force');
+      if (forceBtn) forceBtn.addEventListener('click', async () => {
+        const reason = prompt('Alasan penetapan FINAL manual (wajib, tercatat di Audit Log):');
+        if (reason === null) return;
+        try {
+          await api('POST', '/skilltest/force-final', { applicant_id: key.applicant_id, test_type_id: key.test_type_id, is_final: true, reason });
+          toast('Rekap ditetapkan FINAL manual.', 'success');
+          load();
+        } catch (e) { showErr(e); }
+      });
+      const unforceBtn = qs('#skrow-unforce');
+      if (unforceBtn) unforceBtn.addEventListener('click', async () => {
+        const okg = await askConfirm('Batalkan FINAL Manual', 'Batalkan penetapan FINAL manual? Rata-rata kembali mengikuti jumlah penguji finalisasi.', 'Ya, Batalkan', true);
+        if (!okg) return;
+        try {
+          await api('POST', '/skilltest/force-final', { applicant_id: key.applicant_id, test_type_id: key.test_type_id, is_final: false });
+          toast('Penetapan FINAL manual dibatalkan.', 'success');
+          load();
+        } catch (e) { showErr(e); }
+      });
+    } catch (err) {
+      qs('#modal-body').innerHTML = errorBlock(err.message);
+    }
+  };
+  await load();
+}
+
+/* Modal penugasan penguji ke pelamar + jenis test (maksimal 3 penguji). */
+async function openSkilltestAssignModal(types, preset) {
+  const replace = preset && preset.replace;
+  try {
+    const options = await api('GET', '/applicants/options');
+    const exams = (await api('GET', '/exams/options')).examiners || [];
+    const applicants = (await api('GET', '/applicants?per_page=60')).data || [];
+    openModal({
+      title: replace ? 'Tambah Penguji pada Penilaian Ini' : 'Tugaskan Penguji Skill Test',
+      wide: true,
+      body:
+        '<div class="form-grid">' +
+          '<div class="field"><label>Pelamar <span class="req">*</span></label>' +
+            '<select id="as-applicant"' + (replace ? ' disabled' : '') + '>' +
+            applicants.map(a => '<option value="' + a.id + '"' + (replace && preset.applicant_id === a.id ? ' selected' : '') + '>' + esc(a.full_name) + (a.registration_number ? ' - ' + esc(a.registration_number) : '') + ' (' + esc(a.formation_name || '-') + ')</option>').join('') +
+            '</select><div class="form-hint">' + applicants.length + ' pelamar dimuat. Pelamar baru ditambahkan pada halaman Profil Pelamar.</div></div>' +
+          '<div class="field"><label>Jenis/Kategori Skill Test <span class="req">*</span></label>' +
+            '<select id="as-type"' + (replace ? ' disabled' : '') + '>' +
+            types.map(t => '<option value="' + t.id + '"' + (replace && preset.test_type_id === t.id ? ' selected' : '') + '>' + esc(t.name) + '</option>').join('') +
+            '</select></div>' +
+        '</div>' +
+        '<div class="field"><label>Pilih Penguji (maksimal 3, minimal 1) <span class="req">*</span></label>' +
+          '<div id="as-examiners" style="max-height:220px;overflow:auto;border:1px solid var(--line);border-radius:8px;padding:8px">' +
+          exams.map(e => '<label style="display:flex;gap:8px;align-items:center;padding:6px 4px;font-size:13px"><input type="checkbox" class="as-ex" value="' + e.id + '"> ' + esc(e.full_name) + (e.specialization ? ' <span style="color:var(--muted);font-size:11.5px">(' + esc(e.specialization) + ')</span>' : '') + '</label>').join('') +
+          '</div><div class="form-hint">Setiap penugasan membuat lembar penilaian TERPISAH per penguji. Penguji hanya dapat mengubah lembar miliknya sendiri.</div></div>' +
+        '<div class="field"><label>Catatan Penugasan</label><textarea id="as-notes" maxlength="500" placeholder="Opsional"></textarea></div>' +
+        '<div id="as-error" class="form-alert hidden"></div>',
+      footer:
+        '<button type="button" class="btn btn-outline" id="as-cancel">Batal</button>' +
+        '<button type="button" class="btn btn-primary" id="as-save">' + icon('check') + ' Simpan Penugasan</button>',
+      onOpen() {
+        qs('#as-cancel').addEventListener('click', closeModal);
+        qs('#as-save').addEventListener('click', async () => {
+          const errBox = qs('#as-error');
+          errBox.classList.add('hidden');
+          const exIds = Array.from(document.querySelectorAll('.as-ex:checked')).map(c => c.value);
+          if (!exIds.length) { errBox.textContent = 'Pilih minimal satu penguji (maksimal 3).'; errBox.classList.remove('hidden'); return; }
+          try {
+            await api('POST', '/skilltest/assignments', {
+              applicant_id: val('as-applicant'),
+              test_type_id: val('as-type'),
+              examiner_ids: exIds,
+              notes: val('as-notes') || null
+            });
+            closeModal();
+            toast('Penugasan disimpan. ' + exIds.length + ' lembar penilaian dibuat.', 'success');
+            if (SKSA.tab === 'rekap') vSkilltestSA();
+          } catch (e) {
+            errBox.textContent = e.message;
+            errBox.classList.remove('hidden');
+          }
+        });
+      }
+    });
+  } catch (err) {
+    toast(err.message, 'error');
+  }
+}
+
+/* Modal pelaksanaan resmi (tanggal/jam/lokasi/ruangan) - WITA. */
+async function openSkilltestScheduleModal(types, presetKey, existing) {
+  try {
+    const applicants = (await api('GET', '/applicants?per_page=60')).data || [];
+    openModal({
+      title: existing ? 'Ubah Pelaksanaan Skill Test (WITA)' : 'Atur Pelaksanaan Skill Test (WITA)',
+      wide: true,
+      body:
+        '<div class="banner info">' + icon('clock') + '<div>Zona waktu pelaksanaan resmi: <b>WITA (Asia/Makassar)</b>. Tanggal dan jam yang diatur di sini otomatis tampil pada lembar penilaian penguji, rekapitulasi, dan laporan PDF.</div></div>' +
+        '<div class="form-grid">' +
+          '<div class="field"><label>Pelamar <span class="req">*</span></label><select id="sc-applicant"' + (presetKey ? ' disabled' : '') + '>' +
+            applicants.map(a => '<option value="' + a.id + '"' + (presetKey && presetKey.applicant_id === a.id ? ' selected' : '') + '>' + esc(a.full_name) + (a.registration_number ? ' - ' + esc(a.registration_number) : '') + '</option>').join('') + '</select></div>' +
+          '<div class="field"><label>Jenis/Kategori Skill Test <span class="req">*</span></label><select id="sc-type"' + (presetKey ? ' disabled' : '') + '>' +
+            types.map(t => '<option value="' + t.id + '"' + (presetKey && presetKey.test_type_id === t.id ? ' selected' : '') + '>' + esc(t.name) + '</option>').join('') + '</select></div>' +
+          '<div class="field"><label>Tanggal Pelaksanaan <span class="req">*</span></label><input type="date" id="sc-date" value="' + esc(existing ? existing.scheduled_date : '') + '"></div>' +
+          '<div class="field"><label>Jam Mulai (WITA)</label><input type="time" id="sc-start" value="' + esc(existing ? stTime5(existing.start_time) : '') + '"></div>' +
+          '<div class="field"><label>Jam Selesai (WITA)</label><input type="time" id="sc-end" value="' + esc(existing ? stTime5(existing.end_time) : '') + '"></div>' +
+          '<div class="field"><label>Lokasi</label><input type="text" id="sc-loc" maxlength="150" value="' + esc(existing ? existing.location || '' : '') + '" placeholder="Contoh: Gedung Uji Kompetensi Dinkes Kukar"></div>' +
+          '<div class="field"><label>Ruangan</label><input type="text" id="sc-room" maxlength="100" value="' + esc(existing ? existing.room || '' : '') + '" placeholder="Contoh: Ruang Simulasi 2"></div>' +
+          '<div class="field"><label>Catatan</label><input type="text" id="sc-notes" maxlength="500" value="' + esc(existing ? existing.notes || '' : '') + '"></div>' +
+        '</div>' +
+        '<div id="sc-error" class="form-alert hidden"></div>',
+      footer:
+        '<button type="button" class="btn btn-outline" id="sc-cancel">Batal</button>' +
+        '<button type="button" class="btn btn-primary" id="sc-save">' + icon('check') + ' Simpan Pelaksanaan</button>',
+      onOpen() {
+        qs('#sc-cancel').addEventListener('click', closeModal);
+        qs('#sc-save').addEventListener('click', async () => {
+          const errBox = qs('#sc-error');
+          errBox.classList.add('hidden');
+          try {
+            await api('POST', '/skilltest/schedules', {
+              applicant_id: val('sc-applicant'),
+              test_type_id: val('sc-type'),
+              scheduled_date: val('sc-date'),
+              start_time: val('sc-start') || null,
+              end_time: val('sc-end') || null,
+              location: val('sc-loc') || null,
+              room: val('sc-room') || null,
+              notes: val('sc-notes') || null
+            });
+            closeModal();
+            toast('Pelaksanaan disimpan (WITA). Terhubung otomatis ke lembar penilaian, rekap, dan PDF.', 'success');
+            if (SKSA.tab === 'rekap') vSkilltestSA();
+          } catch (e) {
+            errBox.textContent = e.message;
+            errBox.classList.remove('hidden');
+          }
+        });
+      }
+    });
+  } catch (err) {
+    toast(err.message, 'error');
+  }
+}
+
+/* Tab instrumen: jenis test + komponen (bobot, nilai maksimal, urutan). */
+async function skilltestSAInstrumen(types) {
+  const body = qs('#sksa-body');
+  try {
+    const blocks = [];
+    for (const t of types) {
+      const comps = await api('GET', '/skilltest/components?test_type_id=' + encodeURIComponent(t.id));
+      const rows = comps.data.map(c =>
+        '<tr>' +
+          '<td>' + esc(c.name) + '</td>' +
+          '<td style="font-size:12px">' + esc(c.indicator || '-') + '</td>' +
+          '<td class="num">' + fmtNum(c.weight) + '%</td>' +
+          '<td class="num">' + fmtNum(c.max_score) + '</td>' +
+          '<td class="num">' + c.order_no + '</td>' +
+          '<td>' + (c.is_active ? '<span class="badge badge-green">Aktif</span>' : '<span class="badge badge-gray">Nonaktif</span>') + '</td>' +
+          '<td><div style="display:flex;gap:6px;flex-wrap:wrap">' +
+            '<button type="button" class="btn btn-outline btn-sm" data-cedit="' + c.id + '" data-t="' + t.id + '">' + icon('edit') + ' Ubah</button>' +
+            '<button type="button" class="btn btn-danger btn-sm" data-cdel="' + c.id + '">' + icon('trash') + '</button>' +
+          '</div></td>' +
+        '</tr>').join('');
+      blocks.push(
+        '<div class="card"><div class="card-title">' + icon('list') + ' ' + esc(t.name) +
+          ' <span class="chip ' + (Number(comps.weight_total) === 100 ? 'ok' : 'bad') + '">Total bobot komponen aktif: ' + fmtNum(comps.weight_total) + '%</span>' +
+          ' <span style="margin-left:auto;display:flex;gap:6px">' +
+          '<button type="button" class="btn btn-outline btn-sm" data-tedit="' + t.id + '">' + icon('edit') + ' Ubah Jenis</button>' +
+          '<button type="button" class="btn btn-primary btn-sm" data-cadd="' + t.id + '">' + icon('plus') + ' Tambah Komponen</button></span></div>' +
+        (t.description ? '<div style="font-size:12.5px;color:var(--text-2);margin-bottom:8px">' + esc(t.description) + ' | Standar kelulusan: <b>' + fmtNum(t.passing_standard) + '</b></div>' : '') +
+        (comps.data.length
+          ? '<div class="table-wrap"><table class="data"><thead><tr><th>Komponen</th><th>Indikator/Keterangan</th><th class="num">Bobot</th><th class="num">Maks</th><th class="num">Urutan</th><th>Status</th><th></th></tr></thead><tbody>' + rows + '</tbody></table></div>'
+          : emptyBlock('Belum ada komponen', 'Tambahkan komponen penilaian; total bobot komponen aktif harus 100.')) +
+        '</div>');
+    }
+    body.innerHTML =
+      '<div class="banner info">' + icon('info') + '<div><b>Instrumen penilaian skill test.</b> Komponen menentukan kolom pada lembar penilaian penguji dan laporan PDF. Total bobot komponen aktif harus tepat 100 sebelum penguji dapat menyimpan nilai. Komponen yang sudah dipakai dalam penilaian tidak dapat dihapus/dinonaktifkan (menjaga integritas nilai tersimpan).</div></div>' +
+      '<div style="margin-bottom:10px"><button type="button" class="btn btn-primary" id="skt-add">' + icon('plus') + ' Tambah Jenis/Kategori Skill Test</button></div>' +
+      blocks.join('') +
+      '<div class="form-hint" style="margin-top:8px">Rumus nilai penguji: jumlah dari (Nilai Komponen / Nilai Maksimal x Bobot). Rata-rata pelamar: total nilai seluruh penguji yang telah finalisasi dibagi jumlah penguji yang telah finalisasi.</div>';
+    qs('#skt-add').addEventListener('click', () => openSkilltestTypeModal(null, types));
+    body.querySelectorAll('button[data-tedit]').forEach(b => b.addEventListener('click', () => {
+      const t = types.find(x => x.id === b.dataset.tedit);
+      openSkilltestTypeModal(t, types);
+    }));
+    body.querySelectorAll('button[data-cadd]').forEach(b => b.addEventListener('click', () =>
+      openSkilltestComponentModal(null, b.dataset.cadd, types)));
+    body.querySelectorAll('button[data-cedit]').forEach(b => b.addEventListener('click', async () => {
+      const comps = await api('GET', '/skilltest/components?test_type_id=' + encodeURIComponent(b.dataset.t));
+      const c = comps.data.find(x => x.id === b.dataset.cedit);
+      openSkilltestComponentModal(c, b.dataset.t, types);
+    }));
+    body.querySelectorAll('button[data-cdel]').forEach(b => b.addEventListener('click', async () => {
+      const okg = await askConfirm('Hapus Komponen', 'Hapus komponen penilaian ini? Komponen yang sudah dipakai dalam penilaian akan ditolak sistem.', 'Ya, Hapus', true);
+      if (!okg) return;
+      try {
+        await api('DELETE', '/skilltest/components/' + b.dataset.cdel);
+        toast('Komponen dihapus.', 'success');
+        vSkilltestSA();
+      } catch (e) { toast(e.message, 'error'); }
+    }));
+  } catch (err) {
+    body.innerHTML = errorBlock(err.message);
+  }
+}
+
+function openSkilltestTypeModal(type, types) {
+  openModal({
+    title: type ? 'Ubah Jenis Skill Test' : 'Tambah Jenis/Kategori Skill Test',
+    body:
+      '<div class="field"><label>Kode (unik) <span class="req">*</span></label><input type="text" id="ty-code" maxlength="40" value="' + esc(type ? type.code : '') + '"' + (type ? ' disabled' : '') + ' placeholder="Contoh: PRAKTIK-KLINIS"></div>' +
+      '<div class="field"><label>Nama <span class="req">*</span></label><input type="text" id="ty-name" maxlength="120" value="' + esc(type ? type.name : '') + '" placeholder="Contoh: Praktik Klinis"></div>' +
+      '<div class="field"><label>Deskripsi</label><textarea id="ty-desc" maxlength="500">' + esc(type ? type.description || '' : '') + '</textarea></div>' +
+      '<div class="form-grid">' +
+        '<div class="field"><label>Standar Kelulusan (0-100) <span class="req">*</span></label><input type="number" id="ty-pass" min="0" max="100" step="0.01" value="' + (type ? type.passing_standard : 75) + '"></div>' +
+        '<div class="field"><label>Urutan</label><input type="number" id="ty-order" value="' + (type ? type.order_no : (types.length + 1)) + '"></div>' +
+      '</div>' +
+      '<div id="ty-error" class="form-alert hidden"></div>',
+    footer:
+      '<button type="button" class="btn btn-outline" id="ty-cancel">Batal</button>' +
+      '<button type="button" class="btn btn-primary" id="ty-save">Simpan</button>',
+    onOpen() {
+      qs('#ty-cancel').addEventListener('click', closeModal);
+      qs('#ty-save').addEventListener('click', async () => {
+        const errBox = qs('#ty-error');
+        errBox.classList.add('hidden');
+        try {
+          await api('POST', '/skilltest/types', {
+            id: type ? type.id : null,
+            code: val('ty-code'),
+            name: val('ty-name'),
+            description: val('ty-desc') || null,
+            passing_standard: Number(val('ty-pass') || 75),
+            order_no: parseInt(val('ty-order'), 10) || 1,
+            is_active: true
+          });
+          closeModal();
+          toast('Jenis skill test disimpan.', 'success');
+          vSkilltestSA();
+        } catch (e) {
+          errBox.textContent = e.message;
+          errBox.classList.remove('hidden');
+        }
+      });
+    }
+  });
+}
+
+function openSkilltestComponentModal(comp, typeId, types) {
+  const t = types.find(x => x.id === typeId) || {};
+  openModal({
+    title: (comp ? 'Ubah Komponen' : 'Tambah Komponen') + ' - ' + (t.name || ''),
+    body:
+      '<div class="field"><label>Nama Komponen <span class="req">*</span></label><input type="text" id="cp-name" maxlength="150" value="' + esc(comp ? comp.name : '') + '" placeholder="Contoh: Teknik Prosedur"></div>' +
+      '<div class="field"><label>Indikator/Keterangan</label><textarea id="cp-ind" maxlength="1000" placeholder="Indikator keterampilan yang diamati penguji">' + esc(comp ? comp.indicator || '' : '') + '</textarea></div>' +
+      '<div class="form-grid">' +
+        '<div class="field"><label>Nilai Maksimal <span class="req">*</span></label><input type="number" id="cp-max" min="0.01" step="0.01" value="' + (comp ? comp.max_score : 100) + '"></div>' +
+        '<div class="field"><label>Bobot (%) <span class="req">*</span></label><input type="number" id="cp-weight" min="0.01" max="100" step="0.01" value="' + (comp ? comp.weight : 20) + '"></div>' +
+        '<div class="field"><label>Urutan</label><input type="number" id="cp-order" value="' + (comp ? comp.order_no : 1) + '"></div>' +
+      '</div>' +
+      '<div id="cp-error" class="form-alert hidden"></div>',
+    footer:
+      '<button type="button" class="btn btn-outline" id="cp-cancel">Batal</button>' +
+      '<button type="button" class="btn btn-primary" id="cp-save">Simpan</button>',
+    onOpen() {
+      qs('#cp-cancel').addEventListener('click', closeModal);
+      qs('#cp-save').addEventListener('click', async () => {
+        const errBox = qs('#cp-error');
+        errBox.classList.add('hidden');
+        try {
+          await api('POST', '/skilltest/components', {
+            id: comp ? comp.id : null,
+            test_type_id: typeId,
+            name: val('cp-name'),
+            indicator: val('cp-ind') || null,
+            max_score: Number(val('cp-max')),
+            weight: Number(val('cp-weight')),
+            order_no: parseInt(val('cp-order'), 10) || 1,
+            is_active: true
+          });
+          closeModal();
+          toast('Komponen penilaian disimpan.', 'success');
+          vSkilltestSA();
+        } catch (e) {
+          errBox.textContent = e.message;
+          errBox.classList.remove('hidden');
+        }
+      });
+    }
+  });
+}
